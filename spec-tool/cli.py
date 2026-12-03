@@ -24,6 +24,7 @@ that reads the one shared model (`model.py`) and the one config
     spec arms [--doc N|--owed|--json]                      what a block refuses vs what the table enumerates
     spec shape [ROOT] [--paths|--json]                     path -> specifying document (advisory reader)
     spec expiry  [--gate|--owed|--json]                    tracker rows whose EVIDENCE died
+    spec asks [FILE…] [--since D|--gate|--owed|--json]     items put to the operator name why they are theirs
     spec ledger [--root …|--json]                          declared counts vs the directories
     spec register [--gate|--owed|--json]                   design docs findable by the QUESTION
     spec inbound [--gate|--owed|--peers D|--json]          packets addressed to us vs our ledger
@@ -97,6 +98,7 @@ import arms
 import sections
 import shape
 import expiry
+import asks
 import ledger
 import inbound
 import inventory
@@ -145,6 +147,7 @@ DELEGATES = {
     "sections": sections.main,
     "shape": shape.main,
     "expiry": expiry.main,
+    "asks": asks.main,
     "ledger": ledger.main,
     "inbound": inbound.main,
     "inventory": inventory.main,

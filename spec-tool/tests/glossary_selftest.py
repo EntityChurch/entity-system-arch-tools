@@ -207,6 +207,22 @@ def run():
         check(glossary.main(["--glossary", str(base / "nope.md"), "--landed-root", str(landed)])
               == glossary.CANNOT_LOOK, "a missing glossary is exit 2")
 
+        print("a document no root holds is a could-not-look, not a finding")
+        # One --landed-root passed where the glossary cites two corpora printed
+        # 1,159 confident UNRESOLVED pointers: could-not-look wearing a verdict.
+        g2 = write(base, "glossary/TWO-CORPORA.md", GLOSS + """
+### held role
+
+*(EXTENSION-ROLE)* In the other corpus. — **Home:** ROLE §2.
+""")
+        r2 = glossary.analyze(glossary.parse(g2), index)
+        check([u["doc"] for u in r2["unreached"]] == ["ROLE"],
+              "a pointer into an absent document is reported as not reached")
+        check(not any(u["term"] == "held role" for u in r2["unresolved"]),
+              "and is NOT counted as unresolved")
+        check(glossary.main(["--glossary", str(g2), "--landed-root", str(landed), "--gate"])
+              == glossary.CANNOT_LOOK, "with --gate, an unreached document is exit 2")
+
 
 def run_refs_and_doc_view():
     # A comma list is several pointers, each checked. Splitting on `;` alone

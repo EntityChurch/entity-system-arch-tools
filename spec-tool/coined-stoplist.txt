@@ -5,3 +5,4 @@
 # English phrase, never a name for a concept. If removing a line would make a
 # reader ask "what does that mean here?", it does not belong in this file.
 # (arch AUDIT-11-14-c G-1; the glossary proposal §3.3.)
+earlier implementation

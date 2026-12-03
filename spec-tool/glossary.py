@@ -62,8 +62,9 @@ to the source, never a judgement about a definition's quality.
 EXIT CODES
 
 0 — looked, every checkable pointer resolves. 1 — an unresolved pointer (with
---gate). 2 — could not look: the glossary or a landed root is missing, or the
-landed roots hold no `specs/` text. A 2 scanned nothing and is never a pass.
+--gate). 2 — could not look: the glossary or a landed root is missing, the
+landed roots hold no `specs/` text, or (with --gate) a pointer cites a document
+no landed root holds. A 2 is never a pass.
 """
 
 import argparse
@@ -220,6 +221,7 @@ def parse(glossary: Path) -> List[Dict]:
 def analyze(entries: List[Dict], index: Dict[str, set]) -> Dict:
     unresolved: List[Dict] = []
     unverifiable: List[Dict] = []
+    unreached: List[Dict] = []
     checked = 0
     for e in entries:
         docs = set()
@@ -230,8 +232,10 @@ def analyze(entries: List[Dict], index: Dict[str, set]) -> Dict:
                     continue
                 docs.add(r["doc"])
                 if r["doc"] not in index:
-                    unresolved.append({"term": e["term"], "ref": r["verbatim"],
-                                       "why": "no such document"})
+                    # Not a finding: no landed root given holds the document, so
+                    # nothing was looked at. One root passed where two were owed
+                    # once reported 1,159 confident "unresolved" pointers.
+                    unreached.append({"term": e["term"], "ref": r["verbatim"], "doc": r["doc"]})
                     continue
                 checked += 1
                 if r["section"] not in index[r["doc"]]:
@@ -250,6 +254,7 @@ def analyze(entries: List[Dict], index: Dict[str, set]) -> Dict:
         "refs_checked": checked,
         "unresolved": unresolved,
         "unverifiable": unverifiable,
+        "unreached": unreached,
     }
 
 
@@ -386,6 +391,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     report = analyze(entries, index)
     report["landed_files"] = files
     code = 1 if report["unresolved"] else 0
+    if report["unreached"]:
+        missing_docs = sorted({u["doc"] for u in report["unreached"]})
+        print("spec glossary: COULD NOT LOOK — %d Home pointer(s) cite %d document(s) no landed "
+              "root holds: %s. Pass --landed-root for every corpus the glossary cites; if the "
+              "root is right, the name is wrong."
+              % (len(report["unreached"]), len(missing_docs), ", ".join(missing_docs[:12])
+                 + (" ... +%d more" % (len(missing_docs) - 12) if len(missing_docs) > 12 else "")),
+              file=sys.stderr)
+        code = CANNOT_LOOK
 
     if args.classify is not None:
         src = sys.stdin if args.classify == "-" else open(args.classify, encoding="utf-8")
@@ -460,8 +474,9 @@ def main(argv: Optional[List[str]] = None) -> int:
           % (report["entries"], report["senses"], report["owed_senses"], report["owed_entries"]))
     print("%d entries have more than one sense · %d have senses in more than one DOCUMENT"
           % (report["multi_sense_entries"], report["cross_document_entries"]))
-    print("%d Home pointer(s) checked — %d unresolved, %d unverifiable"
-          % (report["refs_checked"], len(report["unresolved"]), len(report["unverifiable"])))
+    print("%d Home pointer(s) checked — %d unresolved, %d unverifiable, %d not reached"
+          % (report["refs_checked"], len(report["unresolved"]), len(report["unverifiable"]),
+             len(report["unreached"])))
     for u in report["unresolved"][:40]:
         print("  UNRESOLVED  %-34s %s (%s)" % (u["term"], u["ref"], u["why"]))
     if len(report["unresolved"]) > 40:

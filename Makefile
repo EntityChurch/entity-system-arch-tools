@@ -196,6 +196,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/shape_selftest.py
 	@$(PYTHON) spec-tool/tests/glossary_selftest.py
 	@$(PYTHON) spec-tool/tests/expiry_selftest.py
+	@$(PYTHON) spec-tool/tests/asks_selftest.py
 	@$(PYTHON) spec-tool/tests/vocab_selftest.py
 	@$(PYTHON) spec-tool/tests/ledger_selftest.py
 	@$(PYTHON) spec-tool/tests/provenance_selftest.py
