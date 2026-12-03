@@ -35,6 +35,7 @@ that reads the one shared model (`model.py`) and the one config
     spec census [--doc …|--drift|--gaps|--json]            normative surface vs the cohort's own citations
     spec vocab  [--prefix …|--owed|--gate|--json]          app-tier TYPE VOCABULARY: does the field converge?
     spec coined PROPOSAL --landed-root … [--gate|--owed]  a proposal's words the landed text never uses: declare or drop
+    spec scenarios PROPOSAL --set SET [--all ROOT] [--gate|--owed]  an authority proposal walked every standing scenario
     spec carried PROPOSAL --backlog T --home H [--gate]    backlog rows homed to a fold vs the fold's index
     spec sdksync [--root …|--json|--unpinned|--update]      SDK restatements vs their sources
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
@@ -85,6 +86,7 @@ import coverage
 import census
 import vocab
 import coined
+import scenarios
 import carried
 import charter
 import guidance
@@ -131,6 +133,7 @@ DELEGATES = {
     "census": census.main,
     "vocab": vocab.main,
     "coined": coined.main,
+    "scenarios": scenarios.main,
     "carried": carried.main,
     "charter": charter.main,
     "guidance": guidance.main,
