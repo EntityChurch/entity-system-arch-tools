@@ -920,6 +920,27 @@ p_case("peer_path_unslashed_silent_on_a_tree_diagram_child",
 p_case("peer_path_unslashed_is_never_baseline_eligible",
        "peer-path-unslashed" not in standards.BASELINE_RULES)
 
+# ---- extra_roots: a scope's further roots are read where the corpus has them --
+# The glossary sat in no gate's scope for two days and nothing said so. These pin
+# the three behaviors that keep a further root from becoming a silent hole or a
+# false could-not-look.
+import tempfile  # noqa: E402
+import config as _config  # noqa: E402
+with tempfile.TemporaryDirectory() as _td:
+    _r = Path(_td)
+    _d = {"corpus": {"repo_root": "."}, "scope": {"s": {"root": "specs", "extra_roots": ["glossary"]}}}
+    _c = _config.Config(_d, repo_root=_r)
+    p_case("extra_roots_main_root_missing_reads_main_root_alone",
+           _c.scope("s").roots() == [_r / "specs"])
+    (_r / "specs").mkdir()
+    p_case("extra_roots_absent_extra_root_is_skipped_not_could_not_look",
+           _c.scope("s").roots() == [_r / "specs"])
+    (_r / "glossary").mkdir()
+    p_case("extra_roots_present_extra_root_is_read",
+           _c.scope("s").roots() == [_r / "specs", _r / "glossary"])
+p_case("extra_roots_default_strict_scope_names_the_glossary",
+       "glossary" in [r.name for r in standards._CFG.scope("core-specs-strict").extra_roots])
+
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s):")
     for f in FAILURES:

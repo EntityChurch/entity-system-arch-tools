@@ -73,13 +73,23 @@ def find_markdown(root: Path, exclude_dirs: Set[str], exclude_files: Set[str]) -
 
 
 class Scope:
-    __slots__ = ("name", "root", "exclude_dirs", "exclude_files")
+    __slots__ = ("name", "root", "exclude_dirs", "exclude_files", "extra_roots")
 
-    def __init__(self, name: str, root: Path, exclude_dirs: Set[str], exclude_files: Set[str]):
+    def __init__(self, name: str, root: Path, exclude_dirs: Set[str], exclude_files: Set[str],
+                 extra_roots: Optional[List[Path]] = None):
         self.name = name
         self.root = root
         self.exclude_dirs = exclude_dirs
         self.exclude_files = exclude_files
+        # Further roots read with the same rules, where the corpus HAS them. A
+        # corpus without one is not a could-not-look: the core corpus has no
+        # glossary, and the main root still decides whether the gate looked.
+        self.extra_roots = list(extra_roots or [])
+
+    def roots(self) -> List[Path]:
+        if not self.root.exists():
+            return [self.root]  # the main root decides could-not-look, alone
+        return [self.root] + [r for r in self.extra_roots if r.exists()]
 
     def find_markdown(self) -> List[Path]:
         return find_markdown(self.root, self.exclude_dirs, self.exclude_files)
@@ -121,6 +131,7 @@ class Config:
             root=self.corpus_dir / s["root"],
             exclude_dirs=set(s.get("exclude_dirs", [])),
             exclude_files=set(s.get("exclude_files", [])),
+            extra_roots=[self.corpus_dir / r for r in s.get("extra_roots", [])],
         )
 
     def analyzer(self, name: str) -> dict:

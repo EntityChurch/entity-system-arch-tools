@@ -79,6 +79,7 @@ _CFG = _config.load()
 _SCOPE = _CFG.scope("core-specs-strict")
 DEFAULT_SCOPE = "core-specs-strict"
 DEFAULT_ROOT = _SCOPE.root
+DEFAULT_ROOTS = _SCOPE.roots()
 EXCLUDE_DIRS = _SCOPE.exclude_dirs
 EXCLUDE_FILES = _SCOPE.exclude_files
 
@@ -1548,7 +1549,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # A scope selects the root AND the excludes AND the rule subset. Rebinding
     # the module globals is how `iter_specs` sees it; the alternative is
     # threading a scope object through every call site for one flag.
-    global DEFAULT_ROOT, EXCLUDE_DIRS, EXCLUDE_FILES, PUBLISHED_SURFACE_SCOPE
+    global DEFAULT_ROOT, DEFAULT_ROOTS, EXCLUDE_DIRS, EXCLUDE_FILES, PUBLISHED_SURFACE_SCOPE
     only_rules = None
     if args.scope != DEFAULT_SCOPE:
         try:
@@ -1561,11 +1562,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         DEFAULT_ROOT, EXCLUDE_DIRS, EXCLUDE_FILES = (
             sc.root, sc.exclude_dirs, sc.exclude_files)
+        DEFAULT_ROOTS = sc.roots()
         only_rules = SCOPE_RULES.get(args.scope)
         if only_rules is PUBLISHED_NARRATIVE_SCOPE:
             PUBLISHED_SURFACE_SCOPE = True
 
-    roots = args.root or [DEFAULT_ROOT]
+    roots = args.root or DEFAULT_ROOTS
 
     if args.refine:
         if not args.output:

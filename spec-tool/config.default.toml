@@ -134,6 +134,12 @@ exclude_dirs = ["deprecated", "archived", "archive", "test-vectors", "reviews",
                 "explorations", "proposals", "__pycache__", ".git", "node_modules"]
 # The rulebooks quote their own counter-examples; never lint them.
 exclude_files = ["SPECIFICATION-FORMAT.md", "STYLE-NAMING-CONVENTIONS.md", "BACKLOG.md"]
+# The glossary is read under the same rules as the specs it points into: it is
+# the one document every spec is to cite, so a seat name, a ruling stamp or a
+# width pin in it is the same leak one hop away. It sat in no gate's scope for
+# its first two days, 833 KB unchecked, and nothing reported that — a root no
+# gate names prints exactly like a clean one. Read only where the corpus has one.
+extra_roots = ["glossary"]
 
 [scope.published-narrative]  # the OTHER published surface: docs that publish
 # `spec standards --scope published-narrative`. The five narrative rules only
