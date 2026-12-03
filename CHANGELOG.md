@@ -9,8 +9,51 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 Development lands on `dev`; `master` carries the last release.
 
+## [0.10.0] — 2026-12-03
+
 ### Changed in ways that can break an existing caller
 
+The surface is unchanged in what it promises: the `spec` CLI, its subcommand and flag names,
+the three-valued exit codes, the `--json` payloads, the rule identifiers, and the
+`config.default.toml` / `.spec-baseline.json` file schemas. **No subcommand, flag or exit code
+was removed or renamed. One rule identifier and one trailer value were retired** (below), and
+several gates now read ground they did not read before, so a corpus that passed 0.9.0 can fail
+0.10.0 with nothing about the corpus having changed. Each item says what a caller must do.
+
+- **`spec provenance` gates every spec edit, at error.** Any `Version` move under `specs/`
+  (`version-moved-without-proposal`) and any other edit to a spec, new or removed specs
+  included (`spec-edit-without-proposal`), must name a proposal that is in `active/` or
+  `implemented/`; `normative-edit-without-proposal` and `spec-change-trailer-unknown` went from
+  warn to error. Two trailers remain: `Spec-Change: hygiene`, which is now checked
+  (`hygiene-trailer-on-normative-change`, error; `hygiene-trailer-edits-normative-line`, warn),
+  and a new `Spec-Change: release-cut`, which may move only the version line, to a higher
+  three-component number (`release-cut-moves-more-than-the-number`, error). A held-debt baseline
+  that rises must declare it with `Baseline-Seeded: <rule> <count>`
+  (`baseline-grew-undeclared`, error). **Retired:** the `cohort-finding` trailer now reads as an
+  unrecognised trailer (error), and the rule id `informative-doc-revision` no longer exists —
+  everything under `specs/` is a spec. *A caller must:* drop `cohort-finding` from any local
+  `carve_outs`, remove `informative-doc-revision` from any baseline or severity table, and run
+  the gate `--since` a ref after the upgrade; history is not re-gated.
+- **`spec standards` has four new rules:** `edit-residue` (error, in every scope — a regex
+  backreference left in prose by a scripted edit), `peer-path-unslashed` (error — a peer-first
+  path written without its leading `/`), `peer-outcome-count` and `seat-repo-ref` (warn). The
+  strict scope now also reads `glossary/`, and `banked/` and `declined/` are recognised proposal
+  state directories.
+- **`spec coherence` has two new rules and reads both of its declared roots.**
+  `unnamed-elsewhere-claim` (a deferral to "a separate spec" that names no document) and
+  `lifecycle-state-in-spec` (project lifecycle stamps such as "not yet folded" in normative
+  text). It previously read only the first of its two roots, so guides were never checked; it
+  now reads specs, guides and `glossary/`.
+- **`spec ledger` checks maps:** every document stem a map under `docs/maps/` names must
+  resolve (`map-stem-dangling`, error; `map-stem-ambiguous`, warn) and every map must be indexed
+  (`map-unindexed`, error).
+- **`spec roster`** reports a tier claim with no citation (`tier-claim-uncited`, error), and
+  reads the second copied header cell as well as the first.
+- **`spec pins`** treats a bare, unbackticked hex run as a citation when it resolves to a commit
+  in a searched repository.
+- **`spec inbound`** reads packets from every packet home (`docs/outbox/` and its archive as
+  well as `docs/status/`), reads every `To:` line of an addressee block rather than the first
+  match, and discharges a packet named by full stem in the reader's own tracker.
 - **`spec inbound` now scans declared repositories outside `--peers`, and reads YAML front-matter
   addressees; both move a verdict.** The scan was every repository in one directory, so a
   counterpart living under a different parent was never enumerated and the run printed exactly
@@ -35,6 +78,25 @@ Development lands on `dev`; `master` carries the last release.
   fix a tool can apply.
 
 ### Added
+
+- **Ten further commands**, each with its own self-test, each three-valued under `--gate`
+  (0 clean · 1 findings · 2 could-not-look):
+  - `preflight` — one entry point: classifies what changed in a corpus (working tree, `--base`
+    ref, or one `--commit`) and runs the gates each kind of file needs.
+  - `coined` — vocabulary a proposal introduces that the landed text does not have; with
+    `coined-stoplist.txt` for ordinary phrases.
+  - `glossary` — reads a glossary as data: undefined, divergent and unresolved terms.
+  - `scenarios` — whether an authority proposal has been walked through a standing scenario set.
+  - `carried` — whether every backlog row homed to a fold appears in that fold's proposal.
+  - `guidance` — whether an agent-facing working tree is indexed and inside its byte caps.
+  - `asks` — whether every item a status document puts to a decision-maker says why it is theirs.
+  - `realize` — whether an application convention says what its rules rest on, and every
+    operation it cites exists.
+  - `opsync` — whether an extension's header, its manifest and the SDK catalog name the same
+    operations.
+  - `secmodel` — whether a core proposal touching a security property says what a model found.
+- `scripts/replay-incident.sh <commit>` — runs the gates at a commit and its parent in throwaway
+  worktrees and prints what changed. A local aid; nothing calls it.
 
 - **`spec frame --core-root PATH` — is every concrete handler frame the handler that owns the
   access?** Scans the extension corpus and the core corpus together for `check_path_permission(`

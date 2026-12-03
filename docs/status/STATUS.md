@@ -1,6 +1,6 @@
 # entity-system-arch-tools — status
 
-_Updated: 2026-08-22 · public: v0.8.1 (master)_
+_Updated: 2026-12-03 · release: 0.10.0 (the version lines only — the body below was last revised 2026-08-22; `CHANGELOG.md` is current)_
 
 ## Where it is
 
@@ -59,14 +59,15 @@ that collapses a changelog-blob Version header to a bare version and drops a
 trailing Document History section, never touches inline prose, and writes a cleaned
 **copy** (source untouched).
 
-**Maturity: public research-preview, v0.8.1.** The CLI, the readers, the addressing
+**Maturity: public research-preview, 0.10.0.** The CLI, the readers, the addressing
 validator, the parity oracle (`make parity`) and the per-analyzer self-tests are all in
 place and exercised. `0.8.1` adds seven analyzers — `coherence`, `convergence`, `corpus`,
 `ledger`, `provenance`, `coverage` and `sdksync` — each with its own self-test and `make`
 target, and fixes the corpus-resolution defect described below. The tool has already been used
 in anger to drive real release-readiness cleanup over multi-spec corpora — producing
 authoritative `file:line` worklists rather than hand-grep — which is what hardened
-the gate rules and the addressing classifier.
+the gate rules and the addressing classifier. `0.9.0` and `0.10.0` add a further
+twenty-seven commands; `CHANGELOG.md` lists them, and what each release changed for a caller.
 
 ## Where we left off
 
