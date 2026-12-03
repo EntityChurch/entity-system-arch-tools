@@ -25,6 +25,8 @@ gate can fire; only the positive one shows the pass condition is right.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 from pathlib import Path
@@ -442,6 +444,77 @@ def main() -> int:
            res["ledgers"] == ["docs/COHORT-OPEN-ITEMS.md"], res.get("ledgers"))
         ok("so the packet stays owed rather than being credited by it",
            code == inbound.VIOLATIONS and len(res["owed"]) == 1, res)
+
+        # (f) A RECEIPT ROW in an own tracker credits, BESIDE a ledger that
+        # exists: a line opening with the inbox mark and the FULL stem. The
+        # standard puts receipts on trackers, and without this the owed list
+        # stayed full every session (A-61).
+        STEM = "ROUTING-2026-09-01-a-a-real-packet"
+        pr = build_raw(
+            tmp,
+            {"docs/COHORT-OPEN-ITEMS.md": "cites nothing\n",
+             "docs/status/TRACKER-entity-core-go.md":
+                 "\U0001F4E5 **RECEIVED, read in full: `%s`** (To arch).\n" % STEM},
+            PKT)
+        code, res = inbound.scan(pr / "entity-system-architecture", pr)
+        ok("a full-stem receipt row in an own tracker discharges the packet",
+           code == inbound.CLEAN and not res["owed"]
+           and res["cited"] == 1, res)
+        ok("...and the receipt tracker is reported as read",
+           res.get("receipt_trackers") == ["docs/status/TRACKER-entity-core-go.md"],
+           res.get("receipt_trackers"))
+        ok("...while the ledger list stays the ledger",
+           res["ledgers"] == ["docs/COHORT-OPEN-ITEMS.md"], res.get("ledgers"))
+
+        # (g) NEGATIVE: the mark with only a date-letter credits nothing. A
+        # date-letter is unique to one repo on one day, which is not unique.
+        pr = build_raw(
+            tmp,
+            {"docs/COHORT-OPEN-ITEMS.md": "cites nothing\n",
+             "docs/status/TRACKER-entity-core-go.md":
+                 "\U0001F4E5 received `ROUTING-2026-09-01-a`\n"},
+            PKT)
+        code, res = inbound.scan(pr / "entity-system-architecture", pr)
+        ok("a receipt row citing only a date-letter does NOT discharge",
+           code == inbound.VIOLATIONS and len(res["owed"]) == 1, res)
+
+        # (h) NEGATIVE: the full stem on an UNMARKED line credits nothing — a
+        # tracker cites packets in Re: lines and in our own SENT rows.
+        pr = build_raw(
+            tmp,
+            {"docs/COHORT-OPEN-ITEMS.md": "cites nothing\n",
+             "docs/status/TRACKER-entity-core-go.md":
+                 "**Re:** `%s`\n\U0001F4E4 SENT, answering `%s`\n" % (STEM, STEM)},
+            PKT)
+        code, res = inbound.scan(pr / "entity-system-architecture", pr)
+        ok("a full stem on an unmarked or SENT line does NOT discharge",
+           code == inbound.VIOLATIONS and len(res["owed"]) == 1, res)
+
+        # (i) NEGATIVE: a receipt row in a PEER's tracker is their record, not
+        # ours, and never discharges our mail.
+        pr = build_raw(
+            tmp,
+            {"docs/COHORT-OPEN-ITEMS.md": "cites nothing\n"},
+            {"entity-core-go": {
+                "ROUTING-2026-09-01-a-a-real-packet.md": TO_ARCH,
+                "TRACKER-entity-system-architecture.md":
+                    "\U0001F4E5 received `%s`\n" % STEM}})
+        code, res = inbound.scan(pr / "entity-system-architecture", pr)
+        ok("a receipt row in a PEER tracker does NOT discharge",
+           code == inbound.VIOLATIONS and len(res["owed"]) == 1, res)
+
+        # (j) An explicit --ledger reads nothing else, receipts included.
+        pr = build_raw(
+            tmp,
+            {"docs/other/MY-LEDGER.md": "cites nothing\n",
+             "docs/status/TRACKER-entity-core-go.md":
+                 "\U0001F4E5 received `%s`\n" % STEM},
+            PKT)
+        code, res = inbound.scan(pr / "entity-system-architecture", pr,
+                                 ledgers=["docs/other/MY-LEDGER.md"])
+        ok("an explicit --ledger is not supplemented by receipt rows",
+           code == inbound.VIOLATIONS and len(res["owed"]) == 1
+           and res.get("receipt_trackers") == [], res)
 
         # ---- 10. A PEER TRACKER IS A SURFACE, NEVER A DISCHARGE ----------
         # Two application seats recovered unread packets by reconciling against
@@ -1064,6 +1137,61 @@ def main() -> int:
         ok("a peer tracker in docs/outbox is found and attributed to the seat",
            [r["seat"] for r in res.get("peer_trackers", [])] == ["entity-workbench-go"],
            res.get("peer_trackers", res.get("error")))
+
+        # ---- a counterpart OUTSIDE the peer directory `[2026-11-06]` ------
+        # The papers seat lives under another parent and writes YAML front
+        # matter. Its four packets to arch were never enumerated, and the run
+        # printed byte-identically to a clean one. Both halves are asserted:
+        # the declared repo is SCANNED, and its `to:` is PARSED.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-11-04-a-to-them.md": TO_OTHER},
+        })
+        lab = tmp / ("lab%d" % _CASE[0])
+        papers = lab / "entity-core-papers" / "docs" / "status"
+        papers.mkdir(parents=True, exist_ok=True)
+        (papers / "ROUTING-2026-11-05-b-arch-yaml.md").write_text(
+            "---\ntitle: \"Routing\"\nto: entity-core-protocol, "
+            "entity-system-architecture\ncc: entity-core-go\nre: x\n---\n\n"
+            "# body\n", encoding="utf-8")
+        (papers / "ROUTING-2026-11-05-c-cc-yaml.md").write_text(
+            "---\nto:\n  - entity-core-go\ncc: [arch]\n---\n# body\n",
+            encoding="utf-8")
+        us = peers / "entity-system-architecture"
+        code, res = inbound.scan(us, peers, peer_repos=(
+            str(lab / "entity-core-papers"),))
+        owed = [(o["seat"], Path(o["file"]).name) for o in res.get("owed", [])]
+        ok("a declared repo outside --peers is scanned; its YAML `to:` is owed",
+           owed == [("entity-core-papers", "ROUTING-2026-11-05-b-arch-yaml.md")]
+           and code == inbound.VIOLATIONS, (code, owed, res.get("error")))
+        ok("...attributed to every one of our repos the front matter names",
+           res.get("owed") and set(res["owed"][0]["addressed_as"])
+           == {"entity-system-architecture", "entity-core-protocol"},
+           res.get("owed"))
+        ok("...and a YAML `cc:` (flow list) is a cc, a block-list `to:` parses",
+           [Path(c["file"]).name for c in res.get("cc_owed", [])]
+           == ["ROUTING-2026-11-05-c-cc-yaml.md"]
+           and res.get("addressed_elsewhere") == 1, res.get("cc_owed"))
+
+        # Negative control: without the declaration the same packet is unseen,
+        # which is exactly the blind run.
+        code, res = inbound.scan(us, peers)
+        ok("undeclared, the outside repo is not scanned (the defect's shape)",
+           not res.get("owed") and code == inbound.CLEAN, res.get("owed"))
+        # ...and a declared repo that is NOT THERE is named, never skipped —
+        # here the module default resolves to nothing under the fixture.
+        ok("a declared repo that is missing is NAMED as unreachable",
+           any(u.endswith("entity-core-papers")
+               for u in res.get("peer_repos_unreachable", [])),
+           res.get("peer_repos_unreachable"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = inbound.main(["--root", str(us), "--peers", str(peers),
+                               "--gate", "--json"])
+        ok("...and under --gate a clean scan with one missing is NOT a pass",
+           rc == inbound.CANNOT_LOOK, rc)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = inbound.main(["--root", str(us), "--peers", str(peers),
+                               "--json"])
+        ok("...while reader mode still exits 0", rc == inbound.CLEAN, rc)
 
     print()
     if FAILURES:

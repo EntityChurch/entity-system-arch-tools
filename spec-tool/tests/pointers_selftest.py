@@ -169,6 +169,30 @@ def main():
            (pointers.resolve_doc("TREE", corpus, [sibling]) or Path("x")).name
            == "EXTENSION-TREE.md")
 
+        # --- a WORKSPACE filename does not compete with a normative one ---
+        # Measured on the live corpus: an exploration titled "...THE VM THAT
+        # IS ALREADY A TREE" ends in `-TREE`, the suffix pass found two hits,
+        # and `TREE §3.3a` reported UNKNOWN on a pointer that resolves. A
+        # nickname in spec text names a spec; a proposal or exploration is
+        # never the authority it points at.
+        expl = corpus / "docs" / "research" / "explorations"
+        expl.mkdir(parents=True)
+        (expl / "EXPLORATION-THE-VM-THAT-IS-ALREADY-A-TREE.md").write_text("x")
+        (corpus / "specs" / "EXTENSION-SUBTREE.md").write_text("x")
+        ok("a workspace doc ending in -TREE does not make TREE ambiguous",
+           (pointers.resolve_doc("TREE", corpus, [sibling]) or Path("x")).name
+           == "EXTENSION-TREE.md")
+        _, _, rep3, _, _, _ = pointers.collect(roots, corpus, [sibling])
+        ok("...and the pointer is not reported unresolved",
+           rules_at(rep3, "specs/EXTENSION-NETWORK.md") == ["pointer-unpinned"],
+           rules_at(rep3, "specs/EXTENSION-NETWORK.md"))
+        (corpus / "guides").mkdir()
+        (corpus / "guides" / "GUIDE-TREE.md").write_text("x")
+        ok("...but two NORMATIVE documents ending in -TREE stay UNKNOWN",
+           pointers.resolve_doc("TREE", corpus, [sibling]) is None)
+        (corpus / "guides" / "GUIDE-TREE.md").unlink()
+        (corpus / "specs" / "EXTENSION-SUBTREE.md").unlink()
+
         # --- ambiguity is its own bucket ---------------------------------
         chg = rules_at(rep, "specs/CHANGELOG.md")
         ok("a bare §N with no local heading is AMBIGUOUS, not source-missing",
@@ -181,6 +205,21 @@ def main():
            rules_at(rep2, "specs/UNANCHORED.md") == ["pointer-unanchored"],
            rules_at(rep2, "specs/UNANCHORED.md"))
         (corpus / "specs" / "UNANCHORED.md").unlink()
+
+        # The same sentence as the live corpus writes it — WRAPPED onto the
+        # section. The fixture above was copied from its first line only.
+        (corpus / "specs" / "REVERSED.md").write_text(
+            UNANCHORED_DOC.rstrip("\n") + "\n§3.3a, not here.\n")
+        _, _, rep4, _, _, _ = pointers.collect(roots, corpus, [sibling])
+        ok("the reversed form WITH a section is a pointer, not unanchored",
+           rules_at(rep4, "specs/REVERSED.md") == ["pointer-unpinned"],
+           rules_at(rep4, "specs/REVERSED.md"))
+        ptrs, _, una = pointers.find_pointers(
+            UNANCHORED_DOC.rstrip("\n") + "\n§3.3a, not here.\n")
+        ok("...captured as TREE §3.3a",
+           [(p.doc, p.sec) for p in ptrs] == [("TREE", "3.3a")] and una == [],
+           str([(p.doc, p.sec) for p in ptrs]) + " una=%s" % una)
+        (corpus / "specs" / "REVERSED.md").unlink()
 
         # --- the pin, and the drift it exists to catch --------------------
         pointers.do_update(roots, corpus, [sibling])

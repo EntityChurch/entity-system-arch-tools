@@ -184,6 +184,7 @@ RULES = {
     "discipline-letter-ref":    ("error", "internal discipline letter (L6+) cited in a document that publishes"),
     "proposal-artifact-unnamed": ("error", "proposal whose title is a sentence and whose header does not name the artifact it proposes"),
     "edit-residue":             ("error", "regex backreference (`\\1`, `\\g<1>`) left in prose by a scripted edit"),
+    "peer-path-unslashed":      ("error", "a peer-first path written without its leading `/` (core §1.4: it names the LOCAL namespace)"),
 }
 
 # A backreference outside code is never prose. Inline code is stripped first, so a
@@ -193,6 +194,30 @@ EDIT_RESIDUE_RE = re.compile(r"\\(?:[1-9]|g<\d+>)")
 
 def edit_residue(line: str) -> bool:
     return bool(EDIT_RESIDUE_RE.search(re.sub(r"`[^`\n]*`", "", line)))
+
+# A PEER-FIRST PATH WITHOUT ITS LEADING `/` NAMES THE LOCAL NAMESPACE.
+# Core §1.4 (0.8.3.32): a path is absolute iff it begins with `/`, whatever its
+# first segment, so `{peer_id}/system/signature/{hex}` is `/{local}/{peer_id}/...`.
+# The corpus wrote exactly that form as its own NOTATION for an absolute path at
+# twelve sites in six documents, §3.5's own invariant-pointer definition among
+# them, and one implementation built its signature-pointer builder from the
+# template and relied on a first-segment guess to place it. Found folding the
+# rule that forbids the guess; nothing stopped the thirteenth.
+# Scans fences and inline code: the §3.5 site was inside a fence, and every
+# other site was inside backticks, which is where an implementer copies from.
+# Not a placeholder after `/` (already absolute, or a mid-path segment), after
+# `://` (a URI authority), or after a word character or `}` (a longer token).
+# The next segment must be a LITERAL (`system/`, `content/`): that is the
+# template an implementer copies, and it is every measured instance. A next
+# segment that is itself a placeholder is an HTTP route relative to a base URL
+# (`GET {peer_id}/{path}.bin`) or a child line in an indented tree diagram
+# (`{delegate_peer_id}/{hash}`), and neither is a tree path.
+PEER_PATH_UNSLASHED_RE = re.compile(
+    r"(?<![/\w}])\{[a-z_]*(?:peer|signer|granter|author|constituent|publisher)[a-z_]*\}/[a-z_]")
+
+
+def peer_path_unslashed(line: str) -> bool:
+    return bool(PEER_PATH_UNSLASHED_RE.search(line))
 
 # `entity-browser-rust` was absent from this alternation for months, and the gap is
 # instructive: every *other* seat is caught by a bare word this list already carries
@@ -1117,6 +1142,11 @@ def analyze(path: Path, text: str) -> List[Finding]:
             findings.append(Finding("discipline-letter-ref", ln1, ln.strip()[:90]))
         if edit_residue(ln):
             findings.append(Finding("edit-residue", ln1, ln.strip()[:90]))
+
+    # --- peer-first paths without `/` (core §1.4) -- inside fences too ---
+    for i, ln in enumerate(lines):
+        if peer_path_unslashed(ln):
+            findings.append(Finding("peer-path-unslashed", i + 1, ln.strip()[:90]))
 
     # --- hash width pins (SPECIFICATION-FORMAT.md 8.4.5) ---
     # Deliberately scans INSIDE fences: every instance found in the 2026-08-10

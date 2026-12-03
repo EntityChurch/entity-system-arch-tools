@@ -186,7 +186,13 @@ POINTER_RE = re.compile(
     r"(?:" + _DOC + r"\s{1,3})?" + _SEC +
     r"(?:['\u2019]s)?(?:[^\u00A7.;:!?\n]{0,28}?)?"
     r"\s+(?:is|are)\s+(?:the|its)\s+(?:single\s+)?normative\s+home")
-# The reversed form, which names a document and no section.
+# The reversed form. WITH a section it is a pointer like any other — the live
+# corpus writes "whose normative home is TREE\n§3.3a", wrapped, and the first
+# cut read only up to the document token, so it reported a pinnable pointer as
+# `pointer-unanchored`. Its fixture had been copied from the first line of that
+# very sentence. Without a section it is unanchored, and nothing can be pinned.
+REVERSED_RE = re.compile(
+    r"normative\s+home\s+is\s+" + _DOC + r"\s{1,3}" + _SEC)
 UNANCHORED_RE = re.compile(
     r"normative\s+home\s+is\s+" + _DOC)
 # A self-declaration is an AUTHORITY, not a pointer. Matched to be excluded and
@@ -369,8 +375,13 @@ def find_pointers(text: str) -> Tuple[List[Pointer], int, List[int]]:
         for m in POINTER_RE.finditer(para):
             line = start + para[:m.start()].count("\n")
             out.append(Pointer(m.group("doc"), m.group("sec"), line))
+        for m in REVERSED_RE.finditer(para):
+            line = start + para[:m.start()].count("\n")
+            out.append(Pointer(m.group("doc"), m.group("sec"), line))
         if not POINTER_RE.search(para):
             for m in UNANCHORED_RE.finditer(para):
+                if REVERSED_RE.match(para, m.start()):
+                    continue
                 unanchored.append(start + para[:m.start()].count("\n"))
     return out, authorities, unanchored
 
@@ -397,14 +408,24 @@ def resolve_doc(name: str, corpus: Path, ns_roots: List[Path]) -> Optional[Path]
     # family does not need a code change; **ambiguity returns None** and
     # surfaces as UNKNOWN, because a nickname resolving to two documents is
     # exactly the case where guessing is worse than saying so.
+    #
+    # NORMATIVE TIERS ARE TRIED FIRST. The root is the whole repository, so the
+    # suffix pass also reached `docs/`, and an exploration whose TITLE ends in
+    # "...ALREADY-A-TREE" made `TREE` ambiguous — `TREE §3.3a` reported UNKNOWN
+    # on a pointer that resolves. A nickname names a spec; a workspace document
+    # is never the authority a spec points at. The match is also held to a
+    # hyphen boundary, so `SUBTREE` is not a candidate for `TREE`.
     for root in [corpus] + list(ns_roots):
         if not root.exists():
             continue
         hits = sorted(q for q in root.rglob("*" + name + ".md")
-                      if q.stem.endswith(name))
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
+                      if q.stem.endswith("-" + name))
+        normative = [q for q in hits if {"specs", "guides"}
+                     & set(q.relative_to(root).parts[:-1])]
+        pool = normative or hits
+        if len(pool) == 1:
+            return pool[0]
+        if len(pool) > 1:
             return None
     return None
 

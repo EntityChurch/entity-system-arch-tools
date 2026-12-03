@@ -6,6 +6,7 @@
     spec inbound --owed                # just the worklist, one path per line
     spec inbound --unaddressed         # the packets nobody can route mechanically
     spec inbound --peers DIR           # where the sibling repos live
+    spec inbound --peer-repo PATH      # one MORE repo outside it; additive
     spec inbound --ledger PATH         # this corpus's reconciled view (repeatable)
     spec inbound --trackers            # peer TRACKER files naming this corpus
     spec inbound --since 2026-09-10    # the RECENT window — what is flowing now
@@ -264,6 +265,51 @@ PRUNE_DIRS = {
 # ----------------------------------------------------------------------------
 PEER_TRACKER_GLOB = "TRACKER-*.md"
 
+# ----------------------------------------------------------------------------
+# A COUNTERPART THAT DOES NOT LIVE IN THE PEER DIRECTORY `[2026-11-06]`
+#
+# `--peers` is ONE directory, and the scan was every repository in it. The
+# papers seat (`entity-core-papers`) lives under a different parent, so its four
+# packets to this seat of 2026-11-04/05 were never enumerated and the run
+# printed byte-identically to a clean one — another scope set once and never
+# re-read, the fourth on this gate.
+#
+# **Individual repositories, never a second peer directory.** That parent also
+# holds June-2026 legacy clones of `entity-core-{go,rust,keystone}` and others;
+# adding it whole would re-count their old packets against seats already
+# scanned.
+#
+# Paths are relative to the CORPUS ROOT. `--peer-repo` ADDS to this list and
+# never replaces it. **A declared repo that is not there is NAMED as
+# could-not-look on every run**, and under `--gate` a clean verdict with one
+# missing is never a pass.
+PEER_REPOS: Tuple[str, ...] = (
+    "../entity-core-papers",
+)
+
+
+def scan_repos(peers: Path, extra: Tuple[Path, ...] = ()) -> List[Path]:
+    """Every repository this gate scans: the peer directory's children, then
+    each declared extra repo. Resolved, de-duplicated, order-stable.
+
+    **The one place the scope is built** — six passes each walked
+    `peers.iterdir()` for themselves, and a scope defined six times is a
+    scope widened in five.
+    """
+    out: List[Path] = []
+    seen = set()
+    children = sorted(p for p in peers.iterdir() if p.is_dir())
+    for r in children + list(extra):
+        try:
+            key = r.resolve()
+        except OSError:
+            continue
+        if key in seen or not key.is_dir():
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
 # How this corpus is spelled when someone addresses it. Repo directory name
 # plus the short forms the ecosystem actually writes — measured, not assumed:
 # `arch` and `architecture` are both in live use as the To: value, and a
@@ -442,6 +488,44 @@ def names_us(value: str, aliases: Tuple[str, ...]) -> bool:
     return False
 
 
+# YAML front matter — `---\nto: a, b\ncc: c\n---`. A second addressee form in
+# live use (the papers seat writes it). `HEADER_END` matched its OPENING `---`,
+# so the head was the empty string and every such packet read `unaddressed`.
+FRONT_MATTER = re.compile(
+    r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+FM_KEY = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$")
+FM_ITEM = re.compile(r"^\s+-\s+(.*)$")
+
+
+def front_matter(text: str) -> Tuple[Dict[str, List[str]], str]:
+    """`({key: [values]}, body)` — the front matter's keys, lower-cased.
+
+    Flow (`to: a, b` · `to: [a, b]`) and block (`to:` then `  - a`) lists both
+    read. No front matter: `({}, text)`.
+    """
+    m = FRONT_MATTER.match(text)
+    if not m:
+        return {}, text
+    out: Dict[str, List[str]] = {}
+    key: Optional[str] = None
+    for line in m.group(1).splitlines():
+        item = FM_ITEM.match(line)
+        if item and key is not None:
+            out[key].append(item.group(1).strip().strip("'\""))
+            continue
+        kv = FM_KEY.match(line)
+        if not kv:
+            continue
+        key = kv.group(1).lower()
+        val = kv.group(2).strip().strip("'\"")
+        if val.startswith("[") and val.endswith("]"):
+            val = val[1:-1]
+        out.setdefault(key, [])
+        if val:
+            out[key].append(val)
+    return out, text[m.end():]
+
+
 def addressee_clauses(text: str) -> Tuple[Optional[str], List[str]]:
     """The `To:` value with cc stripped out of it, and the cc values.
 
@@ -457,11 +541,16 @@ def addressee_clauses(text: str) -> Tuple[Optional[str], List[str]]:
     # Measured 2026-10-08 over 1,098 packets in every home: the only packet this
     # moves is go's `ROUTING-2026-09-16-d`, whose old first match was the inline
     # code `` `**To:**` block `` — a phrase, naming nobody.
-    head = HEADER_END.split(text, maxsplit=1)[0]
-    tos = field_values(head, TO_FIELD)
+    #
+    # A YAML front matter's `to:` and `cc:` are addressee fields too, and the
+    # bold-field head is then read from the body AFTER it.
+    fm, body = front_matter(text)
+    head = HEADER_END.split(body, maxsplit=1)[0]
+    tos = [v for v in fm.get("to", []) if v] + field_values(head, TO_FIELD)
     to = " ".join(tos) if tos else None
 
-    cc_parts: List[str] = [c for c in field_values(text, CC_FIELD) if c]
+    cc_parts: List[str] = [c for c in fm.get("cc", []) if c]
+    cc_parts += [c for c in field_values(text, CC_FIELD) if c]
     for m in CC_INLINE.finditer(text[:4000]):
         cc_parts.append(m.group(1) or m.group(2) or m.group(3) or "")
 
@@ -595,6 +684,37 @@ def ledger_citations(text: str) -> List[str]:
     return sorted(seen, key=len, reverse=True)
 
 
+# A RECEIPT ROW in one of our OWN trackers: a line that opens with the inbox
+# mark and cites a packet by its FULL stem. `AGENTS-STANDARD.md` *Receiving*
+# puts receipts on the per-counterpart trackers, while this gate discharged only
+# on the ledger. So the owed list stayed full every session, and a real miss
+# looked like the rest: go's `-11-02-f` sat a day unlogged for exactly that
+# reason, the third time this shape bit (`COHORT-OPEN-ITEMS.md` A-58, A-60,
+# A-61).
+#
+# It stays narrow, because the reason trackers never SUPPLEMENT a ledger still
+# holds: a tracker mentions packets in every context (Re: lines, our own SENT
+# rows, a date-letter in passing), and over-crediting is the dangerous direction
+# for an inbox gate. A receipt row is none of those. It is a deliberate mark
+# that this packet was received, which is the same claim a ledger row makes.
+# Hence the mark AND the full stem: a date-letter in a receipt row credits
+# nothing, and a full stem in any other line credits nothing.
+RECEIPT_MARK = "\U0001F4E5"  # 📥
+
+
+def receipt_stems(text: str) -> List[str]:
+    """Every full-stem citation on a receipt-marked line, in order."""
+    out: List[str] = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith(RECEIPT_MARK):
+            continue
+        for t in CITATION.findall(line):
+            t = t[:-3] if t.endswith(".md") else t
+            if len(t.split("-")) >= MIN_CITE_PARTS and t not in out:
+                out.append(t)
+    return out
+
+
 def cites(stem: str, tokens: List[str]) -> Optional[str]:
     """The ledger token that reaches this packet, or None.
 
@@ -633,10 +753,10 @@ def packet_homes(extra: Optional[Tuple[str, ...]] = None) -> Tuple[str, ...]:
     return tuple(homes)
 
 
-def iter_packets(peers: Path, self_names: Tuple[str, ...],
+def iter_packets(repos: List[Path], self_names: Tuple[str, ...],
                  homes: Tuple[str, ...] = PACKET_DIRS) -> List[Path]:
     found: List[Path] = []
-    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+    for repo in repos:
         if repo.name in self_names or repo.name.startswith("."):
             continue
         for home in homes:
@@ -647,7 +767,7 @@ def iter_packets(peers: Path, self_names: Tuple[str, ...],
     return found
 
 
-def seats_without_packet_home(peers: Path, self_names: Tuple[str, ...],
+def seats_without_packet_home(repos: List[Path], self_names: Tuple[str, ...],
                               homes: Tuple[str, ...] = PACKET_DIRS
                               ) -> List[str]:
     """Sibling repositories holding no `ROUTING-*` in ANY scanned home.
@@ -660,7 +780,7 @@ def seats_without_packet_home(peers: Path, self_names: Tuple[str, ...],
     migration becomes a visible line instead of a smaller number.
     """
     missing: List[str] = []
-    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+    for repo in repos:
         if repo.name in self_names or repo.name.startswith("."):
             continue
         if not (repo / ".git").exists():
@@ -672,14 +792,14 @@ def seats_without_packet_home(peers: Path, self_names: Tuple[str, ...],
     return missing
 
 
-def iter_archived_packets(peers: Path, self_names: Tuple[str, ...]
+def iter_archived_packets(repos: List[Path], self_names: Tuple[str, ...]
                           ) -> List[Path]:
     """Packets a peer has ARCHIVED — acknowledged, by their record.
 
     Counted in its own class. See `ARCHIVED_PACKET_DIRS`.
     """
     found: List[Path] = []
-    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+    for repo in repos:
         if repo.name in self_names or repo.name.startswith("."):
             continue
         for home in ARCHIVED_PACKET_DIRS:
@@ -690,7 +810,7 @@ def iter_archived_packets(peers: Path, self_names: Tuple[str, ...]
     return found
 
 
-def peer_trackers(peers: Path, self_names: Tuple[str, ...],
+def peer_trackers(repos: List[Path], self_names: Tuple[str, ...],
                   aliases: Tuple[str, ...]) -> List[Path]:
     """A sibling's `docs/status/TRACKER-<us>.md` — a standing index aimed at us.
 
@@ -700,7 +820,7 @@ def peer_trackers(peers: Path, self_names: Tuple[str, ...],
     `rust` from firing inside `entity-browser-rust` applies here too.
     """
     found: List[Path] = []
-    for repo in sorted(pp for pp in peers.iterdir() if pp.is_dir()):
+    for repo in repos:
         if repo.name in self_names or repo.name.startswith("."):
             continue
         for home in TRACKER_DIRS:
@@ -717,7 +837,7 @@ def peer_trackers(peers: Path, self_names: Tuple[str, ...],
     return found
 
 
-def iter_name_addressed(peers: Path, self_names: Tuple[str, ...],
+def iter_name_addressed(repos: List[Path], self_names: Tuple[str, ...],
                         aliases: Tuple[str, ...]) -> List[Path]:
     """Documents naming US in their FILENAME, anywhere in a peer's tree.
 
@@ -738,7 +858,7 @@ def iter_name_addressed(peers: Path, self_names: Tuple[str, ...],
     pats = [re.compile(r"(?:^|[-_.])to[-_]%s(?:[-_.]|$)" % re.escape(a), re.I)
             for a in aliases]
     found: List[Path] = []
-    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+    for repo in repos:
         if repo.name in self_names or repo.name.startswith("."):
             continue
         for dirpath, dirnames, filenames in os.walk(repo):
@@ -754,7 +874,7 @@ def iter_name_addressed(peers: Path, self_names: Tuple[str, ...],
     return sorted(found)
 
 
-def own_tracker_seats(root: Path, peers: Path,
+def own_tracker_seats(root: Path, repos: List[Path],
                       self_names: Tuple[str, ...]) -> List[str]:
     """Seats THIS corpus keeps a `docs/status/TRACKER-<seat>.md` for.
 
@@ -763,7 +883,7 @@ def own_tracker_seats(root: Path, peers: Path,
     carries `TRACKER-THE-EXCHANGE-AND-COMPOSITION-ARC.md` — and counting those
     as counterparts would report reciprocity we do not have.
     """
-    siblings = {p.name for p in peers.iterdir() if p.is_dir()}
+    siblings = {p.name for p in repos}
     seats = []
     for home in TRACKER_DIRS:
         d = root / home
@@ -813,7 +933,8 @@ def self_aliases_all(self_names: Tuple[str, ...]) -> Tuple[str, ...]:
     return seat_aliases(self_names)
 
 
-def seat_of(p: Path, peers: Optional[Path] = None) -> str:
+def seat_of(p: Path, peers: Optional[Path] = None,
+            extra: Tuple[Path, ...] = ()) -> str:
     """Which repository holds this file.
 
     `parents[2]` is right only for `<repo>/docs/status/FILE.md` and is wrong
@@ -826,12 +947,21 @@ def seat_of(p: Path, peers: Optional[Path] = None) -> str:
             return p.resolve().relative_to(peers).parts[0]
         except ValueError:
             pass
+    # A declared repo OUTSIDE the peer directory is its own seat, by its own
+    # directory name, at any depth — not `parents[2]`, for the same reason.
+    for r in extra:
+        try:
+            p.resolve().relative_to(r.resolve())
+            return r.name
+        except (ValueError, OSError):
+            continue
     return p.parents[2].name
 
 
 def dedupe_clones(packets: List[Path],
                   weights: Optional[Dict[str, int]] = None,
-                  peers: Optional[Path] = None
+                  peers: Optional[Path] = None,
+                  extra: Tuple[Path, ...] = ()
                   ) -> Tuple[List[Path], List[dict]]:
     """Collapse byte-identical packets held by working clones of one repository.
 
@@ -862,7 +992,7 @@ def dedupe_clones(packets: List[Path],
     # seat that cannot act on it.
     per_dir = dict(weights) if weights is not None else {}
     for p in packets:
-        seat = seat_of(p, peers)
+        seat = seat_of(p, peers, extra)
         per_dir.setdefault(seat, 0)
         if weights is None:
             per_dir[seat] += 1
@@ -884,13 +1014,13 @@ def dedupe_clones(packets: List[Path],
     canonical: List[Path] = []
     collapsed: List[dict] = []
     for _key, group in groups.items():
-        best = max(group, key=lambda q: (per_dir.get(seat_of(q, peers), 0),
-                                         seat_of(q, peers)))
+        best = max(group, key=lambda q: (per_dir.get(seat_of(q, peers, extra), 0),
+                                         seat_of(q, peers, extra)))
         canonical.append(best)
         for other in group:
             if other != best:
                 collapsed.append({"file": str(other),
-                                  "seat": seat_of(other, peers),
+                                  "seat": seat_of(other, peers, extra),
                                   "same_as": str(best)})
     canonical.sort()
     return canonical, collapsed
@@ -899,7 +1029,10 @@ def dedupe_clones(packets: List[Path],
 def scan(root: Path, peers: Optional[Path] = None,
          ledgers: Optional[List[str]] = None,
          since: Optional[str] = None,
-         packet_dirs: Optional[Tuple[str, ...]] = None) -> Tuple[int, dict]:
+         packet_dirs: Optional[Tuple[str, ...]] = None,
+         peer_repos: Optional[Tuple[str, ...]] = None) -> Tuple[int, dict]:
+    """`peer_repos` ADDS to `PEER_REPOS`; `None` means the defaults alone.
+    Declared paths are relative to the corpus root."""
     root = root.resolve()
     self_name = root.name
     self_names = seat_repos(self_name)
@@ -919,6 +1052,22 @@ def scan(root: Path, peers: Optional[Path] = None,
             "error": "peer root %s is not a directory — nothing was scanned"
                      % peers}
 
+    # Declared repositories outside the peer directory. Additive; a missing
+    # one is NAMED, never skipped (see `PEER_REPOS`).
+    extra_list: List[Path] = []
+    unreachable: List[str] = []
+    for rel in list(PEER_REPOS) + list(peer_repos or ()):
+        q = Path(rel)
+        q = (q if q.is_absolute() else root / q).resolve()
+        if not q.is_dir():
+            if str(q) not in unreachable:
+                unreachable.append(str(q))
+            continue
+        if q not in extra_list:
+            extra_list.append(q)
+    extra = tuple(extra_list)
+    repos = scan_repos(peers, extra)
+
     # --- which files are this corpus's reconciled view? -------------------
     # Explicit `--ledger` wins outright. Otherwise the default path, PLUS the
     # own-tree per-counterpart trackers — a seat that keeps only trackers has a
@@ -932,7 +1081,7 @@ def scan(root: Path, peers: Optional[Path] = None,
     for m in self_names:
         if m == self_name:
             continue
-        sibling = peers / m
+        sibling = next((r for r in repos if r.name == m), peers / m)
         if sibling.is_dir():
             seat_roots.append(sibling.resolve())
 
@@ -982,21 +1131,46 @@ def scan(root: Path, peers: Optional[Path] = None,
                      "missing default is not an empty inbox"
                      % (", ".join(candidates), root)}
 
-    trackers = peer_trackers(peers, self_names, aliases)
+    # Receipt rows in our OWN trackers. Read in both modes: in fallback mode the
+    # trackers are already the ledger, and a receipt there is credited either
+    # way. A `--ledger` given explicitly is the caller saying what the reconciled
+    # view is, so it reads nothing else.
+    receipts: Dict[str, str] = {}
+    receipt_files: List[str] = []
+    if not explicit:
+        for base in seat_roots:
+            for home in TRACKER_DIRS:
+                own = base / home
+                if not own.is_dir():
+                    continue
+                for f in sorted(own.glob(OWN_TRACKER_GLOB)):
+                    try:
+                        found = receipt_stems(
+                            f.read_text(encoding="utf-8", errors="ignore"))
+                    except OSError:
+                        continue
+                    if found:
+                        rel = "%s/%s" % (home, f.name)
+                        receipt_files.append(rel)
+                        for t in found:
+                            receipts.setdefault(t, rel)
+
+    trackers = peer_trackers(repos, self_names, aliases)
     # `parents[2]` was right only for `<repo>/docs/status/FILE.md`; with two
     # homes it is right for both, but `seat_of` is the function that knows and
     # is what `seat_of`'s own docstring was written for.
-    tracker_recs = [{"file": str(t), "seat": seat_of(t, peers)}
+    tracker_recs = [{"file": str(t), "seat": seat_of(t, peers, extra)}
                     for t in trackers]
 
     homes = packet_homes(packet_dirs)
-    packets = iter_packets(peers, self_names, homes)
-    packets, collapsed = dedupe_clones(packets, None, peers)
+    packets = iter_packets(repos, self_names, homes)
+    packets, collapsed = dedupe_clones(packets, None, peers, extra)
     if not packets:
         return CANNOT_LOOK, {
-            "error": "no %s found under any sibling's %s below %s — the scope "
-                     "matched nothing, which is not an empty inbox"
-                     % (PACKET_GLOB, " or ".join(homes), peers)}
+            "error": "no %s found under any sibling's %s below %s%s — the "
+                     "scope matched nothing, which is not an empty inbox"
+                     % (PACKET_GLOB, " or ".join(homes), peers,
+                        "".join(" or in %s" % r for r in extra))}
 
     tokens = ledger_citations(ledger_text)
 
@@ -1048,7 +1222,7 @@ def scan(root: Path, peers: Optional[Path] = None,
         # temp directory, reported as a cohort seat.** A misattributed obligation
         # names a party that cannot act on it, which is worse than a duplicated
         # one — `dedupe_clones` says so in its own comment and calls `seat_of`.
-        seat = seat_of(p, peers)
+        seat = seat_of(p, peers, extra)
         stem = stem_of(p.name)
         rec = {"file": str(p), "seat": seat, "stem": stem, "kind": kind,
                "date": packet_date(p.name),
@@ -1058,6 +1232,9 @@ def scan(root: Path, peers: Optional[Path] = None,
             continue
 
         hits = citing_tokens(stem, tokens)
+        if stem in receipts and stem not in hits:
+            hits.append(stem)          # a full stem: equality, never a prefix
+            rec["receipt"] = receipts[stem]
         for t in hits:
             reach.setdefault(t, []).append(str(p))
         staged.append((rec, hits))
@@ -1163,14 +1340,14 @@ def scan(root: Path, peers: Optional[Path] = None,
     # Dedupe against the packet set by (name, digest) too — a `HANDOFF-TO-`
     # under a working clone is one obligation, same as a packet.
     # ------------------------------------------------------------------
-    named = iter_name_addressed(peers, self_names, aliases)
+    named = iter_name_addressed(repos, self_names, aliases)
     # Weighted by the PACKET census, which is the measure of which directory is
     # the live tree — see the comment in `dedupe_clones`.
     packet_weights: Dict[str, int] = {}
     for p in packets:
-        s = seat_of(p, peers)
+        s = seat_of(p, peers, extra)
         packet_weights[s] = packet_weights.get(s, 0) + 1
-    named, _named_clones = (dedupe_clones(named, packet_weights, peers)
+    named, _named_clones = (dedupe_clones(named, packet_weights, peers, extra)
                             if named else ([], []))
     name_addressed = []
     for p in named:
@@ -1181,7 +1358,7 @@ def scan(root: Path, peers: Optional[Path] = None,
         # report a document nobody has cited precisely, never to credit one
         # on a partial match. Under-crediting costs a re-read; over-crediting
         # is the failure this gate exists to prevent.
-        rec = {"file": str(p), "seat": seat_of(p, peers),
+        rec = {"file": str(p), "seat": seat_of(p, peers, extra),
                "stem": stem, "date": doc_date(p.name),
                "cited": stem in ledger_text}
         if since is None or not rec["date"] or rec["date"] >= since:
@@ -1190,23 +1367,30 @@ def scan(root: Path, peers: Optional[Path] = None,
     # Reciprocity — the one blind spot no check starting from a file WE wrote
     # can reach. See the module docstring.
     keep_for_us = sorted({t["seat"] for t in tracker_recs})
-    we_keep = own_tracker_seats(root, peers, self_names)
+    we_keep = own_tracker_seats(root, repos, self_names)
     flow = {}
     for rec in owed + cited + cc_owed + ambiguous_credit:
         flow[rec["seat"]] = flow.get(rec["seat"], 0) + 1
 
-    no_home = seats_without_packet_home(peers, self_names, homes)
-    archived = iter_archived_packets(peers, self_names)
-    archived, _archived_clones = dedupe_clones(archived, None, peers)
+    no_home = seats_without_packet_home(repos, self_names, homes)
+    archived = iter_archived_packets(repos, self_names)
+    archived, _archived_clones = dedupe_clones(archived, None, peers, extra)
     archived_by_seat: Dict[str, int] = {}
     for a in archived:
-        s = seat_of(a, peers)
+        s = seat_of(a, peers, extra)
         archived_by_seat[s] = archived_by_seat.get(s, 0) + 1
 
     res = {
         "root": str(root),
         "peers": str(peers),
+        # Declared repositories OUTSIDE the peer directory that were scanned,
+        # and those that were declared and are not there — could-not-look.
+        "peer_repos": [str(r) for r in extra],
+        "peer_repos_unreachable": unreachable,
         "ledgers": seen_ledger,
+        # Own trackers whose receipt rows were read. Printed, because a surface
+        # that credits and is not named is one nobody re-reads.
+        "receipt_trackers": receipt_files,
         # The homes actually globbed, printed every run. A scope that is not
         # stated is a scope nobody re-reads — which is the 2026-09-27 defect.
         "packet_homes": list(homes),
@@ -1297,6 +1481,14 @@ def report(res: dict, gate: bool, owed_only: bool, unaddressed_only: bool,
     print("HOMES: globbed %s per seat. A home not listed here was not scanned, "
           "and an unscanned home is not an empty one."
           % " and ".join(res.get("packet_homes", [])))
+    if res.get("peer_repos"):
+        print("REPOS: also scanned %d declared repositor(ies) outside the peer "
+              "directory: %s."
+              % (len(res["peer_repos"]), ", ".join(res["peer_repos"])))
+    for u in res.get("peer_repos_unreachable", []):
+        print("⚠ COULD NOT LOOK: declared peer repo %s does not exist here — "
+              "nothing addressed to us from it was seen, and its absence is not "
+              "an empty channel. Under --gate this run is not a pass." % u)
     if res.get("seats_without_packet_home"):
         print("⚠ %d sibling repositor(ies) hold NO %s in any scanned home: %s. "
               "Named rather than counted as zero — a seat that MOVED its outbox "
@@ -1419,8 +1611,12 @@ def report(res: dict, gate: bool, owed_only: bool, unaddressed_only: bool,
           "read correctly.")
     if not gate:
         print("reader mode — exits 0. Run with --gate to enforce.")
-    print("to discharge one: add a row to %s citing the packet by name."
-          % ", ".join(res["ledgers"]))
+    print("to discharge one: add a row to %s citing the packet by name, or a "
+          "receipt row (a line opening with %s and the packet's FULL stem) to "
+          "your tracker for its seat."
+          % (", ".join(res["ledgers"]), RECEIPT_MARK))
+    if res.get("receipt_trackers"):
+        print("receipt rows read in: %s" % ", ".join(res["receipt_trackers"]))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1455,6 +1651,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "Added to %s, never replacing them — a flag that could "
                          "narrow this scope is the defect it exists for"
                          % ", ".join(PACKET_DIRS))
+    ap.add_argument("--peer-repo", action="append", default=None,
+                    metavar="PATH",
+                    help="one ADDITIONAL repository outside --peers to scan; "
+                         "repeatable. Added to the declared defaults (%s, "
+                         "relative to the corpus root), never replacing them. "
+                         "A declared repo that is missing is named as "
+                         "could-not-look" % ", ".join(PEER_REPOS))
     ap.add_argument("--json", action="store_true", help="emit JSON")
     args = ap.parse_args(argv)
 
@@ -1474,14 +1677,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception:  # noqa: BLE001
             root = Path.cwd()
 
+    # `--peer-repo` is relative to the CWD, like every other CLI path; the
+    # declared defaults are relative to the corpus root.
     code, res = scan(Path(root), args.peers, args.ledger, since,
-                     tuple(args.packet_dir or ()))
+                     tuple(args.packet_dir or ()),
+                     tuple(str(Path(r).resolve())
+                           for r in (args.peer_repo or ())))
     if args.json:
         print(json.dumps(res, indent=1))
     else:
         report(res, args.gate, args.owed, args.unaddressed,
                args.trackers)
     if code == CANNOT_LOOK:
+        return CANNOT_LOOK
+    # A clean verdict over a scope missing a declared repo is a partial look,
+    # and a partial look is not a pass. Findings still exit 1: they are real.
+    if args.gate and code == CLEAN and res.get("peer_repos_unreachable"):
         return CANNOT_LOOK
     return code if args.gate else CLEAN
 

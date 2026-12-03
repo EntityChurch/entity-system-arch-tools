@@ -891,6 +891,35 @@ r_case("impl_team_ref_exemption_ends_at_next_section",
        _team_lines("# P\n\n## Cell disclosure\n\n" + _RF
                    + "\n\n## Amendment log\n\n" + _RF) == [9])
 
+# ---- peer-path-unslashed: a peer-first path template with no leading `/` ------
+# Core §1.4 (0.8.3.32): it names the LOCAL namespace. The corpus used the form
+# as notation at twelve sites, §3.5's invariant pointer inside a fence among them.
+def _pp(text):
+    prev = standards.PUBLISHED_SURFACE_SCOPE
+    standards.PUBLISHED_SURFACE_SCOPE = False
+    try:
+        return [f.line for f in standards.analyze(Path("EXTENSION-X.md"), text + "\n")
+                if f.rule == "peer-path-unslashed"]
+    finally:
+        standards.PUBLISHED_SURFACE_SCOPE = prev
+_PPH = "# X\n\n**Version**: 1.0\n**Status**: Draft\n**Depends**: none\n\n## 1. A\n\n"
+p_case("peer_path_unslashed_fires_in_backticks",
+       _pp(_PPH + "kept at `{signer_peer_id}/system/signature/{hex}`") == [9])
+p_case("peer_path_unslashed_fires_inside_a_fence",
+       _pp(_PPH + "```\n{peer_id}/system/signature/{content_hash_hex}  ->  entity\n```") == [10])
+p_case("peer_path_unslashed_silent_with_the_slash",
+       _pp(_PPH + "kept at `/{signer_peer_id}/system/signature/{hex}`") == [])
+p_case("peer_path_unslashed_silent_in_a_uri",
+       _pp(_PPH + "dial `entity://{peer_id}/system/tree`") == [])
+p_case("peer_path_unslashed_silent_mid_path",
+       _pp(_PPH + "`system/inbox/{peer_id}/on-disconnect`") == [])
+p_case("peer_path_unslashed_silent_on_an_http_route",
+       _pp(_PPH + "`GET {peer_id}/{path}.bin` the bound-hash pointer") == [])
+p_case("peer_path_unslashed_silent_on_a_tree_diagram_child",
+       _pp(_PPH + "```\n   acting-on-behalf-of/\n       {delegate_peer_id}/{hash}\n```") == [])
+p_case("peer_path_unslashed_is_never_baseline_eligible",
+       "peer-path-unslashed" not in standards.BASELINE_RULES)
+
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s):")
     for f in FAILURES:
