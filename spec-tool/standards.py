@@ -383,7 +383,7 @@ PROPOSAL_RE = re.compile(
     r"\bPROPOSAL-[A-Z0-9]"
     r"|\bdocs/proposals/"                                   # the document tree, by name
     r"|\bproposals/[^\s`)\]]*\.md\b"                        # a FILE under it
-    r"|\bproposals/(?:active|implemented|deferred|superseded)/"  # a state directory
+    r"|\bproposals/(?:active|implemented|banked|declined|deferred|superseded)/"  # a state directory
 )
 AMENDMENT_RE = re.compile(r"\bAmendment\s+\d", re.IGNORECASE)
 VERSION_TOKEN_RE = re.compile(r"^\s*v?(\d+(?:\.\d+)*)\b")

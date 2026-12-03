@@ -38,7 +38,7 @@ rephrased*, which is the distinction L1 is about. **Residue, stated:** a rewrite
 that swaps one MUST for a different MUST nets to zero and is invisible here.
 
 and the commit must then **name a proposal that exists** under
-`docs/proposals/{active,implemented,deferred,superseded}/`, or **declare a
+`docs/proposals/{active,implemented,banked,declined,superseded}/`, or **declare a
 carve-out** in a trailer.
 
 **The carve-outs are declared and greppable, never inferred.** Two are
