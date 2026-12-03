@@ -6,13 +6,24 @@
     spec inbound --owed                # just the worklist, one path per line
     spec inbound --unaddressed         # the packets nobody can route mechanically
     spec inbound --peers DIR           # where the sibling repos live
-    spec inbound --peer-repo PATH      # one MORE repo outside it; additive
+    spec inbound --peer-repo PATH      # one repo, outside it or instead of it
     spec inbound --ledger PATH         # this corpus's reconciled view (repeatable)
     spec inbound --trackers            # peer TRACKER files naming this corpus
     spec inbound --since 2026-09-10    # the RECENT window — what is flowing now
     spec inbound --since 7d            # same, relative to today
     spec inbound --packet-dir REL      # an ADDITIONAL packet home; additive
     spec inbound --json
+
+WHICH REPOSITORIES IT SCANS — YOU SAY, OR IT SCANS NOTHING
+
+The peer scope comes from the caller and from nowhere else: `--peers DIR` (or
+`$SPEC_PEERS`) names a directory whose child repositories are scanned, and
+`--peer-repo PATH` (repeatable; or `$SPEC_PEER_REPOS`, `os.pathsep`-separated) names
+single repositories. A flag replaces its environment variable. **With none of
+them set, nothing is scanned and the run says so** — `no peer repositories
+configured` — exiting 0 as a reader and 2 under `--gate`. It is never a pass,
+and it is never reported as a path that could not be read, because no path was
+named.
 
 WHERE IT LOOKS, AND WHY THAT LINE IS IN THE SUMMARY
 
@@ -268,27 +279,36 @@ PEER_TRACKER_GLOB = "TRACKER-*.md"
 # ----------------------------------------------------------------------------
 # A COUNTERPART THAT DOES NOT LIVE IN THE PEER DIRECTORY `[2026-11-06]`
 #
-# `--peers` is ONE directory, and the scan was every repository in it. The
-# papers seat (`entity-core-papers`) lives under a different parent, so its four
-# packets to this seat of 2026-11-04/05 were never enumerated and the run
-# printed byte-identically to a clean one — another scope set once and never
-# re-read, the fourth on this gate.
+# `--peers` is ONE directory, and the scan was every repository in it. A seat
+# living under a different parent was never enumerated, and the run printed
+# byte-identically to a clean one — a scope set once and never re-read.
+# `--peer-repo` names single repositories, wherever they live.
 #
-# **Individual repositories, never a second peer directory.** That parent also
-# holds June-2026 legacy clones of `entity-core-{go,rust,keystone}` and others;
-# adding it whole would re-count their old packets against seats already
-# scanned.
+# **Individual repositories, never a second peer directory.** A parent directory
+# may also hold stale clones of seats already scanned; adding it whole would
+# re-count their old packets.
 #
-# Paths are relative to the CORPUS ROOT. `--peer-repo` ADDS to this list and
-# never replaces it. **A declared repo that is not there is NAMED as
-# could-not-look on every run**, and under `--gate` a clean verdict with one
-# missing is never a pass.
-PEER_REPOS: Tuple[str, ...] = (
-    "../entity-core-papers",
-)
+# **THE SCOPE IS THE CALLER'S, AND ONLY THE CALLER'S `[2026-12-03]`.** The list
+# of extra repositories was once a module default naming a path on one
+# development machine: on any other machine it did not exist, so every run
+# reported it as could-not-look and `--gate` could never pass. The peer
+# directory likewise defaulted to the corpus root's parent. Neither default
+# survives. The scope comes from `--peers` / `--peer-repo` or from these two
+# variables, and with none of them the run reports `no peer repositories
+# configured` — a reader exits 0, `--gate` exits 2. A repository the caller
+# DID name that is not there is still named as could-not-look on every run.
+PEERS_ENV = "SPEC_PEERS"
+PEER_REPOS_ENV = "SPEC_PEER_REPOS"
+
+NO_PEERS_MESSAGE = (
+    "no peer repositories configured — nothing to scan. Name them with "
+    "--peers DIR (a directory of sibling repositories) and/or --peer-repo PATH "
+    "(repeatable), or set $%s / $%s (%s-separated). Under --gate this is not a "
+    "pass." % (PEERS_ENV, PEER_REPOS_ENV, os.pathsep))
 
 
-def scan_repos(peers: Path, extra: Tuple[Path, ...] = ()) -> List[Path]:
+def scan_repos(peers: Optional[Path],
+               extra: Tuple[Path, ...] = ()) -> List[Path]:
     """Every repository this gate scans: the peer directory's children, then
     each declared extra repo. Resolved, de-duplicated, order-stable.
 
@@ -298,7 +318,8 @@ def scan_repos(peers: Path, extra: Tuple[Path, ...] = ()) -> List[Path]:
     """
     out: List[Path] = []
     seen = set()
-    children = sorted(p for p in peers.iterdir() if p.is_dir())
+    children = (sorted(p for p in peers.iterdir() if p.is_dir())
+                if peers is not None else [])
     for r in children + list(extra):
         try:
             key = r.resolve()
@@ -1031,9 +1052,19 @@ def scan(root: Path, peers: Optional[Path] = None,
          since: Optional[str] = None,
          packet_dirs: Optional[Tuple[str, ...]] = None,
          peer_repos: Optional[Tuple[str, ...]] = None) -> Tuple[int, dict]:
-    """`peer_repos` ADDS to `PEER_REPOS`; `None` means the defaults alone.
-    Declared paths are relative to the corpus root."""
+    """The peer scope is `peers` (a directory whose children are scanned) plus
+    `peer_repos` (single repositories; relative paths resolve against the
+    corpus root). There is no default: with neither, nothing is scanned and
+    the result is `no_peers_configured`, a could-not-look that names no path.
+    """
     root = root.resolve()
+    if peers is None and not peer_repos:
+        return CANNOT_LOOK, {"no_peers_configured": True,
+                             "error": NO_PEERS_MESSAGE,
+                             "root": str(root),
+                             "peers": None,
+                             "peer_repos": [],
+                             "peer_repos_unreachable": []}
     self_name = root.name
     self_names = seat_repos(self_name)
     if self_name not in ALIASES and len(self_names) == 1:
@@ -1044,19 +1075,18 @@ def scan(root: Path, peers: Optional[Path] = None,
                      % self_name}
     aliases = seat_aliases(self_names)
 
-    if peers is None:
-        peers = root.parent
-    peers = peers.resolve()
-    if not peers.is_dir():
-        return CANNOT_LOOK, {
-            "error": "peer root %s is not a directory — nothing was scanned"
-                     % peers}
+    if peers is not None:
+        peers = peers.resolve()
+        if not peers.is_dir():
+            return CANNOT_LOOK, {
+                "error": "peer root %s is not a directory — nothing was scanned"
+                         % peers}
 
-    # Declared repositories outside the peer directory. Additive; a missing
-    # one is NAMED, never skipped (see `PEER_REPOS`).
+    # Single repositories the caller named. Additive to the peer directory; a
+    # missing one is NAMED, never skipped (see `PEER_REPOS_ENV`).
     extra_list: List[Path] = []
     unreachable: List[str] = []
-    for rel in list(PEER_REPOS) + list(peer_repos or ()):
+    for rel in list(peer_repos or ()):
         q = Path(rel)
         q = (q if q.is_absolute() else root / q).resolve()
         if not q.is_dir():
@@ -1081,8 +1111,9 @@ def scan(root: Path, peers: Optional[Path] = None,
     for m in self_names:
         if m == self_name:
             continue
-        sibling = next((r for r in repos if r.name == m), peers / m)
-        if sibling.is_dir():
+        sibling = next((r for r in repos if r.name == m),
+                       peers / m if peers is not None else None)
+        if sibling is not None and sibling.is_dir():
             seat_roots.append(sibling.resolve())
 
     def ledger_path(rel: str) -> Optional[Path]:
@@ -1169,7 +1200,8 @@ def scan(root: Path, peers: Optional[Path] = None,
         return CANNOT_LOOK, {
             "error": "no %s found under any sibling's %s below %s%s — the "
                      "scope matched nothing, which is not an empty inbox"
-                     % (PACKET_GLOB, " or ".join(homes), peers,
+                     % (PACKET_GLOB, " or ".join(homes),
+                        peers if peers is not None else "(no peer directory)",
                         "".join(" or in %s" % r for r in extra))}
 
     tokens = ledger_citations(ledger_text)
@@ -1382,7 +1414,7 @@ def scan(root: Path, peers: Optional[Path] = None,
 
     res = {
         "root": str(root),
-        "peers": str(peers),
+        "peers": str(peers) if peers is not None else None,
         # Declared repositories OUTSIDE the peer directory that were scanned,
         # and those that were declared and are not there — could-not-look.
         "peer_repos": [str(r) for r in extra],
@@ -1445,6 +1477,10 @@ def scan(root: Path, peers: Optional[Path] = None,
 
 def report(res: dict, gate: bool, owed_only: bool, unaddressed_only: bool,
            trackers_only: bool = False) -> None:
+    if res.get("no_peers_configured"):
+        # Not a could-not-look about a path: no path was named.
+        print(res["error"], file=sys.stderr)
+        return
     if "error" in res:
         print("could not look: %s" % res["error"], file=sys.stderr)
         return
@@ -1473,7 +1509,8 @@ def report(res: dict, gate: bool, owed_only: bool, unaddressed_only: bool,
             print("  %-32s %4d owed" % (seat, res["by_seat"][seat]))
     print("\n%d routing packet(s) under %s — %d addressed here, %d already on "
           "the ledger, %d owed."
-          % (res["scanned"], res["peers"], res["addressed_to_us"],
+          % (res["scanned"], res["peers"] or "the named repositories",
+             res["addressed_to_us"],
              res["cited"], len(res["owed"])))
     # THE SCOPE IS PRINTED, EVERY RUN. `PACKET_DIR` was one hardcoded directory
     # and 411 packets moved out from under it in silence; a scope that is stated
@@ -1626,8 +1663,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--root", type=Path, default=None,
                     help="corpus root (default: --corpus / $SPEC_CORPUS / cwd)")
     ap.add_argument("--peers", type=Path, default=None,
-                    help="directory holding the sibling repos "
-                         "(default: the corpus root's parent)")
+                    help="directory holding the sibling repos; each child "
+                         "is scanned (or $%s). No default: with neither "
+                         "this nor --peer-repo, nothing is scanned and the "
+                         "run says so (exit 2 under --gate)" % PEERS_ENV)
     ap.add_argument("--gate", action="store_true",
                     help="exit non-zero on findings (default: reader, exits 0)")
     ap.add_argument("--owed", action="store_true",
@@ -1653,11 +1692,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                          % ", ".join(PACKET_DIRS))
     ap.add_argument("--peer-repo", action="append", default=None,
                     metavar="PATH",
-                    help="one ADDITIONAL repository outside --peers to scan; "
-                         "repeatable. Added to the declared defaults (%s, "
-                         "relative to the corpus root), never replacing them. "
-                         "A declared repo that is missing is named as "
-                         "could-not-look" % ", ".join(PEER_REPOS))
+                    help="one repository to scan, in addition to "
+                         "--peers or instead of it; repeatable (or $%s, "
+                         "%s-separated). A named repo that is missing is "
+                         "reported as could-not-look"
+                         % (PEER_REPOS_ENV, os.pathsep))
     ap.add_argument("--json", action="store_true", help="emit JSON")
     args = ap.parse_args(argv)
 
@@ -1677,12 +1716,31 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception:  # noqa: BLE001
             root = Path.cwd()
 
-    # `--peer-repo` is relative to the CWD, like every other CLI path; the
-    # declared defaults are relative to the corpus root.
-    code, res = scan(Path(root), args.peers, args.ledger, since,
+    # The peer scope: a flag replaces its environment variable, as with
+    # `address --namespace-root`. Paths are relative to the CWD, like every
+    # other CLI path. Nothing set is reported, never defaulted.
+    peers = args.peers
+    if peers is None:
+        raw = os.environ.get(PEERS_ENV, "").strip()
+        if raw:
+            peers = Path(raw).expanduser()
+    peer_repos = list(args.peer_repo or ())
+    if not peer_repos:
+        raw = os.environ.get(PEER_REPOS_ENV, "").strip()
+        if raw:
+            peer_repos = [p for p in raw.split(os.pathsep) if p.strip()]
+    code, res = scan(Path(root), peers, args.ledger, since,
                      tuple(args.packet_dir or ()),
-                     tuple(str(Path(r).resolve())
-                           for r in (args.peer_repo or ())))
+                     tuple(str(Path(r).expanduser().resolve())
+                           for r in peer_repos))
+    if res.get("no_peers_configured"):
+        if args.json:
+            print(json.dumps(res, indent=1))
+        else:
+            report(res, args.gate, args.owed, args.unaddressed,
+                   args.trackers)
+        # A reader's empty scope is a smoke run; a gate's is never a pass.
+        return CANNOT_LOOK if args.gate else CLEAN
     if args.json:
         print(json.dumps(res, indent=1))
     else:

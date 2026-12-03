@@ -57,13 +57,19 @@ several gates now read ground they did not read before, so a corpus that passed 
 - **`spec inbound` now scans declared repositories outside `--peers`, and reads YAML front-matter
   addressees; both move a verdict.** The scan was every repository in one directory, so a
   counterpart living under a different parent was never enumerated and the run printed exactly
-  like a clean one. A new repeatable `--peer-repo PATH` adds a single repository, and a declared
-  default list (`PEER_REPOS`, relative to the corpus root) is always scanned in addition to it. **A
-  declared repository that does not exist is named as could-not-look on every run, and under
+  like a clean one. A new repeatable `--peer-repo PATH` adds a single repository. **A
+  named repository that does not exist is reported as could-not-look on every run, and under
   `--gate` a clean result with one missing exits 2, not 0.** Separately, a packet that opens with
   YAML front matter (`to:` / `cc:` keys, flow or block lists) used to read as `unaddressed`; its
   front matter is now the addressee block. New `peer_repos` and `peer_repos_unreachable` keys in
   `--json`. No flag was removed or renamed.
+- **`spec inbound` has no default peer scope; the caller names it, and that moves a verdict.**
+  `--peers` no longer defaults to the corpus root's parent. The scope is `--peers DIR` and/or
+  `--peer-repo PATH`, or `$SPEC_PEERS` / `$SPEC_PEER_REPOS` (`os.pathsep`-separated; a flag
+  replaces its variable). With none set the run prints `no peer repositories configured` and
+  scans nothing: a reader exits 0, **`--gate` exits 2**, and `--json` carries
+  `"no_peers_configured": true`. *A caller must* pass `--peers ..` (or the directory holding its
+  sibling repositories) where it relied on the old default.
 
 - **`spec register` now also gates row-id uniqueness, and that moves a verdict.** The check was
   half a gate: it asked whether every design document is reachable *from* the register and never

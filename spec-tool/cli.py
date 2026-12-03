@@ -27,7 +27,7 @@ that reads the one shared model (`model.py`) and the one config
     spec asks [FILE…] [--since D|--gate|--owed|--json]     items put to the operator name why they are theirs
     spec ledger [--root …|--json]                          declared counts vs the directories
     spec register [--gate|--owed|--json]                   design docs findable by the QUESTION
-    spec inbound [--gate|--owed|--peers D|--json]          packets addressed to us vs our ledger
+    spec inbound --peers D|--peer-repo P [--gate|--owed|--json]  packets addressed to us vs our ledger
     spec inventory [--gate|--owed|--update-baseline]        conformance rows: addressable, or only quotable
     spec realize [--gate|--owed|--update-baseline]          app conventions: what each rule rests on, and does it exist
     spec opsync  [--gate|--owed|--update-baseline]          extension header vs manifest vs SDK §14.1: the same operations?

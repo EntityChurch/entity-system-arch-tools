@@ -48,6 +48,26 @@ def ok(name, cond, extra=""):
 _CASE = [0]
 
 
+@contextlib.contextmanager
+def _clean_env(**set_vars):
+    """Run with the peer-scope variables cleared, then `set_vars` applied, so
+    the caller's own environment never configures a fixture run."""
+    import os
+    names = (inbound.PEERS_ENV, inbound.PEER_REPOS_ENV)
+    saved = {n: os.environ.get(n) for n in names}
+    try:
+        for n in names:
+            os.environ.pop(n, None)
+        os.environ.update(set_vars)
+        yield
+    finally:
+        for n, v in saved.items():
+            if v is None:
+                os.environ.pop(n, None)
+            else:
+                os.environ[n] = v
+
+
 def build(tmp: Path, ledger: str, seats: dict, home: str = "docs/status") -> Path:
     """seats: {repo_name: {packet_filename: body}}. Returns the peers dir.
 
@@ -1177,21 +1197,78 @@ def main() -> int:
         code, res = inbound.scan(us, peers)
         ok("undeclared, the outside repo is not scanned (the defect's shape)",
            not res.get("owed") and code == inbound.CLEAN, res.get("owed"))
-        # ...and a declared repo that is NOT THERE is named, never skipped —
-        # here the module default resolves to nothing under the fixture.
-        ok("a declared repo that is missing is NAMED as unreachable",
-           any(u.endswith("entity-core-papers")
-               for u in res.get("peer_repos_unreachable", [])),
+        ok("...and nothing is scanned that the caller did not name — there "
+           "is no module default", res.get("peer_repos") == []
+           and res.get("peer_repos_unreachable") == [], res)
+        # ...and a repo the caller named that is NOT THERE is named, never
+        # skipped.
+        missing = str(lab / "not-checked-out-here")
+        code, res = inbound.scan(us, peers, peer_repos=(missing,))
+        ok("a named repo that is missing is NAMED as unreachable",
+           res.get("peer_repos_unreachable") == [missing],
            res.get("peer_repos_unreachable"))
-        with contextlib.redirect_stdout(io.StringIO()):
+        with _clean_env(), contextlib.redirect_stdout(io.StringIO()):
             rc = inbound.main(["--root", str(us), "--peers", str(peers),
-                               "--gate", "--json"])
+                               "--peer-repo", missing, "--gate", "--json"])
         ok("...and under --gate a clean scan with one missing is NOT a pass",
            rc == inbound.CANNOT_LOOK, rc)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with _clean_env(), contextlib.redirect_stdout(io.StringIO()):
             rc = inbound.main(["--root", str(us), "--peers", str(peers),
-                               "--json"])
+                               "--peer-repo", missing, "--json"])
         ok("...while reader mode still exits 0", rc == inbound.CLEAN, rc)
+
+        # ---- no peer scope configured `[2026-12-03]` ----------------------
+        # The scope was once a default naming a path on one development
+        # machine, so on every other machine `--gate` could never pass. Now
+        # there is no default: nothing configured is SAID, it is never a
+        # pass under --gate, and it never names a path the caller did not.
+        code, res = inbound.scan(us)
+        ok("no peers configured: scan says so, names no path, is not CLEAN",
+           code == inbound.CANNOT_LOOK and res.get("no_peers_configured")
+           and res.get("peer_repos_unreachable") == []
+           and res.get("peers") is None, (code, res))
+        for gate, want in ((True, inbound.CANNOT_LOOK), (False, inbound.CLEAN)):
+            out, err = io.StringIO(), io.StringIO()
+            with _clean_env(), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = inbound.main(["--root", str(us)]
+                                  + (["--gate"] if gate else []))
+            text = out.getvalue() + err.getvalue()
+            ok("no peers configured, %s: exits %d with the explicit message "
+               "and no could-not-look about a path"
+               % ("--gate" if gate else "reader", want),
+               rc == want and "no peer repositories configured" in text
+               and "COULD NOT LOOK" not in text
+               and "could not look:" not in text, (rc, text))
+        out = io.StringIO()
+        with _clean_env(), contextlib.redirect_stdout(out):
+            rc = inbound.main(["--root", str(us), "--gate", "--json"])
+        ok("...and --json carries no_peers_configured",
+           rc == inbound.CANNOT_LOOK
+           and '"no_peers_configured": true' in out.getvalue(),
+           (rc, out.getvalue()))
+
+        # A configured peer IS scanned — by flag alone, with no --peers, and
+        # by each environment variable.
+        papers_repo = str(lab / "entity-core-papers")
+        with _clean_env(), contextlib.redirect_stdout(io.StringIO()):
+            rc = inbound.main(["--root", str(us), "--peer-repo", papers_repo,
+                               "--gate"])
+        ok("one --peer-repo and no --peers: scanned, its owed packet fails "
+           "the gate", rc == inbound.VIOLATIONS, rc)
+        out = io.StringIO()
+        with _clean_env(SPEC_PEER_REPOS=papers_repo), \
+                contextlib.redirect_stdout(out):
+            rc = inbound.main(["--root", str(us), "--owed"])
+        ok("$SPEC_PEER_REPOS configures the scope when no flag does",
+           rc == inbound.CLEAN
+           and "ROUTING-2026-11-05-b-arch-yaml.md" in out.getvalue(),
+           (rc, out.getvalue()))
+        with _clean_env(SPEC_PEERS=str(peers)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = inbound.main(["--root", str(us), "--gate"])
+        ok("$SPEC_PEERS configures the peer directory when no flag does",
+           rc == inbound.CLEAN, rc)
 
     print()
     if FAILURES:
