@@ -316,9 +316,13 @@ proposal_dirs = ["docs/proposals"]
 # (2026-11-21): it let a fold rest on a routing packet. A commit carrying it now
 # reads as an unrecognised trailer.
 #   Spec-Change: hygiene          wording-only; no rule, no version moves
-carve_outs = ["hygiene"]
+#   Spec-Change: release-cut      the operator's cut: the version line only, A.B.C.N -> a higher A.B.D
+carve_outs = ["hygiene", "release-cut"]
 
 [analyzer.provenance.rules]
+# A commit claiming `Spec-Change: release-cut` that moves anything beside the
+# four-to-three-component version line. Found 2026-12-02 (the 0.8.4 cut).
+release-cut-moves-more-than-the-number = "error"
 normative-edit-without-proposal = "error"
 # Any other change to a spec's text — no version moved, no MUST added or
 # removed — with no proposal and no `hygiene` claim. Founding case `8ba3b2a`.

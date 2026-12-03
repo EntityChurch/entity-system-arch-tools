@@ -113,6 +113,31 @@ with tempfile.TemporaryDirectory() as tmp:
     case("REMOVING a requirement fires too", "1.1", musts(0),
          "spec: drop the rule", R, 1)
 
+    # The operator's release cut moves the number and nothing else (L14); found
+    # 2026-12-02, the first cut since this gate went to error.
+    print("release cut")
+    RC = "release-cut-moves-more-than-the-number"
+    body = musts(1) + " Clarified a fourth time."
+    commit(root, "0.8.3.42", body, "spec: the last fold\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("without the trailer the cut is an unauthorized version move", "0.8.4", body,
+         "release: cut 0.8.4", V, 1)
+    commit(root, "0.8.3.42", body, "spec: back\n\nPer PROPOSAL-FIXTURE-THING.")
+    cut = "release: cut 0.8.4\n\nSpec-Change: release-cut"
+    case("a cut that moves only the number is clean", "0.8.4", body, cut, RC, 0)
+    commit(root, "0.8.3.42", body, "spec: back\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("...and is not read as a version move either", "0.8.4", body, cut, V, 0)
+    commit(root, "0.8.4.1", body, "spec: fold\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("a cut that moves a word beside the number fires", "0.8.5", body + " And more.",
+         cut, RC, 1)
+    commit(root, "0.8.4.2", body, "spec: fold\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("a cut that does not move the release number up fires", "0.8.4", body, cut, RC, 1)
+    commit(root, "0.8.4.3", body, "spec: fold\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("a fourth-component bump claimed as a cut fires", "0.8.4.4", body, cut, RC, 1)
+    commit(root, "0.8.6", body, "spec: as cut\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("a three-component number moved again is not a cut", "0.8.7", body, cut, RC, 1)
+    # Back to the state the cases below were written against.
+    commit(root, "1.1", body, "spec: restore\n\nPer PROPOSAL-FIXTURE-THING.")
+
     # Negative control: the satisfaction cases below must be capable of firing,
     # or they prove nothing. This is the same body-count move with a bare
     # message, and it MUST report.

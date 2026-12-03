@@ -39,6 +39,9 @@ check(preflight.classify("docs/research/reviews/R.md") == "internal", "other res
 check(preflight.classify("docs/outbox/ROUTING-x.md") == "packet", "outbox is packet")
 check(preflight.classify(".spec-pointer-map.json") == "internal", "the pointer map is internal")
 check(preflight.classify("weird/place.md") == "unclassified", "an unknown path is unclassified, not skipped")
+check(preflight.classify("ROADMAP-X.md", {"ROADMAP-X.md"}) == "published", "a declared doc is published whatever its name")
+check(preflight.classify("ROADMAP-X.md", {"OTHER.md"}) == "unclassified", "an undeclared unknown stays unclassified")
+check(preflight.classify("specs/a/README.md", {"specs/a/README.md"}) == "spec", "the prefix table wins over the declaration")
 
 print("pointers gate")
 check(preflight.needs_pointers({"spec": ["specs/ENTITY-CORE-PROTOCOL.md"]}), "a spec edit runs pointers")

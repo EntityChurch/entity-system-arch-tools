@@ -34,12 +34,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 HERE = Path(__file__).resolve().parent
 CLI = HERE / "cli.py"
 sys.path.insert(0, str(HERE))
 import glossary  # noqa: E402
+import pins  # noqa: E402
 
 CANNOT_LOOK = 2
 
@@ -74,10 +75,15 @@ NORMATIVE = re.compile(r"\bMUST\b|\bSHOULD\b|\bSHALL\b|\bREQUIRED\b")
 HEADERS = ("**To:**", "**From:**", "**Tip:**")
 
 
-def classify(path: str) -> str:
+def classify(path: str, declared: Optional[Set[str]] = None) -> str:
     for prefix, cls in CLASSES:
         if path.startswith(prefix):
             return cls
+    # The prefix table names the shapes every corpus shares; a file this corpus itself declares in
+    # CANONICAL-DOCS.toml is published whatever its name (found 2026-12-02: the core's declared
+    # ROADMAP-CORE-PROTOCOL.md read as unclassified at the release prep).
+    if declared and path in declared:
+        return "published"
     return "unclassified"
 
 
@@ -224,12 +230,14 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
         print("  nothing changed.")
         return 0
 
+    declared = set(pins.declared_docs(top) or [])
     by: Dict[str, List[str]] = {}
     for n in names:
-        by.setdefault(classify(n), []).append(n)
+        by.setdefault(classify(n, declared), []).append(n)
     print("\nCHANGED")
     for cls in sorted(by):
-        print("  %-12s %d  %s" % (cls, len(by[cls]), ", ".join(Path(p).name for p in by[cls][:4])
+        # The full path: two READMEs in one class printed as `README.md, README.md`.
+        print("  %-12s %d  %s" % (cls, len(by[cls]), ", ".join(by[cls][:4])
                                 + (" …" if len(by[cls]) > 4 else "")))
 
     worst = 0

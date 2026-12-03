@@ -48,11 +48,16 @@ exempts a version move, of any size `[operator, 2026-11-21]`.
 removed one, a moved tier — because the rule is about touching the specs, not
 about the two signals above.
 
-**One trailer remains, and it is a checked claim:**
+**Two trailers remain, and each is a checked claim:**
 
     Spec-Change: hygiene          wording-only; no rule, no version moves
 
-A `hygiene` commit that moves a rule or a version is an error. **The
+A `hygiene` commit that moves a rule or a version is an error. **And the
+operator's release cut**, also checked:
+
+    Spec-Change: release-cut      the version line only, A.B.C.N -> a higher A.B.D
+
+A cut that moves any other line is an error. **The
 `cohort-finding` trailer is retired**: it let a fold rest on a routing packet,
 and a routing packet is where a finding arrives, never what authorizes a fold.
 
@@ -251,6 +256,36 @@ def triggers(root: Path, sha: str, path: str) -> List[str]:
     return why
 
 
+def release_cut_problem(root: Path, sha: str, path: str) -> Optional[str]:
+    """None when this file's change is a release cut and nothing else: the one
+    `**Version**:` line goes from four components to a HIGHER three-component
+    number (`0.8.3.42` -> `0.8.4`), and no other line moves. Otherwise why not.
+
+    The cut is the operator's (arch `L14`): it strips the fourth component and
+    writes the release number, and it changes no text, so there is no proposal
+    for it to name. Found 2026-12-02 at the `0.8.4` cut, the first since this
+    gate went to error. The trailer is a CHECKED claim, as `hygiene` is: a
+    commit that moves a word beside the number is not a cut."""
+    old = (git(root, "show", "%s^:%s" % (sha, path)) or "").splitlines()
+    new = (git(root, "show", "%s:%s" % (sha, path)) or "").splitlines()
+    if not old or not new:
+        return "the file is added or removed, which no cut does"
+    if len(old) != len(new):
+        return "lines were added or removed beside the number"
+    moved = [i for i, (o, n) in enumerate(zip(old, new)) if o != n]
+    if len(moved) != 1:
+        return "%d lines moved; a cut moves the version line only" % len(moved)
+    mo, mn = VERSION_RE.match(old[moved[0]]), VERSION_RE.match(new[moved[0]])
+    if not (mo and mn):
+        return "the one line that moved is not the version line"
+    o, n = mo.group(1).strip().split("."), mn.group(1).strip().split(".")
+    if not (len(o) == 4 and len(n) == 3 and all(x.isdigit() for x in o + n)):
+        return "%s -> %s is not a four-component number cut to three" % (mo.group(1), mn.group(1))
+    if tuple(map(int, n)) <= tuple(map(int, o[:3])):
+        return "%s -> %s does not move the release number up" % (mo.group(1), mn.group(1))
+    return None
+
+
 def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
     """Every change to a `specs/**.md` names a proposal that can authorize it —
     one in `active/` or `implemented/` `[operator, 2026-11-21: "everything goes
@@ -284,6 +319,16 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
         bump = next((VERSION_TRIGGER_RE.match(w) for w in why
                      if VERSION_TRIGGER_RE.match(w)), None)
         token_moved = any(w.startswith("normative tokens") for w in why)
+
+        if "release-cut" in carved:
+            problem = release_cut_problem(root, sha, path)
+            if problem is None:
+                continue
+            out.append(Finding(
+                "release-cut-moves-more-than-the-number", sha,
+                "%s: `Spec-Change: release-cut` claims only the release number moved, and %s"
+                % (path, problem)))
+            continue
 
         if "hygiene" in carved and not bump and not token_moved:
             touched = normative_lines_touched(root, sha, path)
