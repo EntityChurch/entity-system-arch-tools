@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""preflight self-test. The two cases are the 11-20 and 11-25 device incidents' shapes: a MUST whose
+subject wrapped onto the next line, and a new field inside a type block."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import preflight  # noqa: E402
+
+FAILED = []
+
+
+def check(cond, msg):
+    print("  %s %s" % ("ok  " if cond else "FAIL", msg))
+    if not cond:
+        FAILED.append(msg)
+
+
+DOC = """# Proposal
+
+- **An id is adopted only from the person's own peers `[MUST]`.** A copy keeps its id when the
+  host made a decision admitting that peer as their device.
+- A plain bullet with no rule in it.
+
+```
+decision-request := {
+  outcome:    "ignore" | "track",
+  own_device: <primitive/bool>?
+}
+```
+"""
+
+print("classify")
+check(preflight.classify("specs/extensions/X.md") == "spec", "specs/ is spec")
+check(preflight.classify("docs/proposals/active/x/P.md") == "proposal", "docs/proposals/ is proposal")
+check(preflight.classify("docs/research/explorations/E.md") == "exploration", "explorations publish")
+check(preflight.classify("docs/research/reviews/R.md") == "internal", "other research is internal")
+check(preflight.classify("docs/outbox/ROUTING-x.md") == "packet", "outbox is packet")
+check(preflight.classify(".spec-pointer-map.json") == "internal", "the pointer map is internal")
+check(preflight.classify("weird/place.md") == "unclassified", "an unknown path is unclassified, not skipped")
+
+print("pointers gate")
+check(preflight.needs_pointers({"spec": ["specs/ENTITY-CORE-PROTOCOL.md"]}), "a spec edit runs pointers")
+check(preflight.needs_pointers({"guide": ["guides/G.md"]}), "a guide edit runs pointers")
+check(not preflight.needs_pointers({"internal": ["docs/status/X.md"]}), "an internal edit does not")
+
+print("blocks")
+lines = DOC.splitlines()
+bl = preflight.blocks(lines)
+rule = [b for b in bl if not b[2] and "MUST" in " ".join(lines[b[0] - 1:b[1]])]
+check(len(rule) == 1 and "device" in " ".join(lines[rule[0][0] - 1:rule[0][1]]),
+      "a wrapped MUST is one block, and its subject is in it")
+fields = [lines[b[0] - 1] for b in bl if b[2] and preflight._FIELD.match(lines[b[0] - 1])]
+check(any("own_device" in f for f in fields), "a field in a type block is found")
+
+print("added line numbers")
+diff = "+++ b/p.md\n@@ -3,0 +4,2 @@\n+a\n+b\n"
+check(preflight.added_line_numbers(diff) == {"p.md": {4, 5}}, "hunk headers give the new file's lines")
+
+print("untracked files")
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as d:
+    r = Path(d)
+    subprocess.run(["git", "init", "-q", str(r)], check=True)
+    (r / "a.md").write_text("x\n")
+    subprocess.run(["git", "-C", str(r), "add", "a.md"], check=True)
+    subprocess.run(["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"], check=True)
+    (r / "new.md").write_text("# P\n\n- A peer **MUST** refuse it.\n")
+    names, diff = preflight.changed(r, None, None)
+    check("new.md" in names, "an untracked file is listed")
+    check(preflight.added_line_numbers(diff).get("new.md") == {1, 2, 3},
+          "an untracked file's lines are all added (a new proposal's MUST reaches the rule list)")
+
+if FAILED:
+    print("\n%d FAILED" % len(FAILED))
+    sys.exit(1)
+print("\nall preflight self-tests passed")

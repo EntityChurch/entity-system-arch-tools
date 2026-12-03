@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""spec preflight — one entry point: what changed, what kind of file it is, and the gates that kind needs.
+
+    spec preflight                      # the working tree (staged, unstaged, untracked) against HEAD
+    spec preflight --base HEAD~3        # everything since a ref
+    spec preflight --commit d626cd7     # one commit against its parent (a replay)
+
+Run from a corpus repo root (`entity-system-architecture` or `entity-core-protocol`).
+
+WHAT IT DOES
+
+1. Lists the changed files and puts each in a class by directory: spec, guide, proposal, exploration,
+   glossary, packet, internal, or unclassified. An unclassified path is reported, never skipped.
+2. Runs the gates each class needs, once each: `check` (both corpora when a spec changed), `provenance`
+   (both directions), `standards --scope published-narrative`, `glossary --gate`, and the packet header
+   fields. Every gate reports against its own baseline, so a red is a NEW red.
+3. Lists every rule (a paragraph, list item or table row with MUST / SHOULD) and every schema field the
+   change ADDS, in specs, guides and proposals. **This part is not gated and cannot be.** It is the review
+   list for question 8 of `docs/agents/DESIGN-PRINCIPLES-AND-THE-QUESTIONS-A-REVIEW-ASKS.md`: what
+   operation, parameter and grant does this rule rest on, and which layer owns each term in it? It
+   exists because the 11-25 replay (`docs/agents/INCIDENTS-AGAINST-THE-TOOLS.md`) found that no gate
+   moved on either device incident, while the rule that carried the error was one added MUST line.
+4. Lists the terms `coined` finds new in each changed proposal, for review. Not gated: the replay
+   measured one relevant term among six to ten harmless ones.
+
+EXIT
+
+0 — every gate that ran is green. 1 — a gate is red. 2 — could not look: not a git repo, a sibling corpus
+is missing, or a gate itself could not look. A 2 checked nothing and is never a pass.
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+HERE = Path(__file__).resolve().parent
+CLI = HERE / "cli.py"
+sys.path.insert(0, str(HERE))
+import glossary  # noqa: E402
+
+CANNOT_LOOK = 2
+
+# First match wins. Order matters: docs/proposals before docs/.
+CLASSES: List[Tuple[str, str]] = [
+    ("specs/", "spec"),
+    ("guides/", "guide"),
+    ("docs/proposals/", "proposal"),
+    ("docs/research/explorations/", "exploration"),
+    ("docs/research/", "internal"),
+    ("glossary/", "glossary"),
+    ("docs/outbox/", "packet"),
+    ("docs/archive/", "internal"),
+    ("docs/status/", "internal"),
+    ("docs/agents/", "internal"),
+    ("docs/maps/", "internal"),
+    ("docs/adr/", "internal"),
+    ("docs/", "internal"),
+    ("ENTITY-CORE-PROTOCOL", "spec"),
+    ("AGENTS.md", "internal"),
+    ("AGENTS-STANDARD.md", "internal"),
+    ("CLAUDE.md", "internal"),
+    ("METHODOLOGY.md", "internal"),
+    ("Makefile", "internal"),
+    (".spec-pointer-map.json", "internal"),
+    ("README.md", "published"),
+    ("CHANGELOG.md", "published"),
+    ("CANONICAL-DOCS.toml", "published"),
+]
+
+NORMATIVE = re.compile(r"\bMUST\b|\bSHOULD\b|\bSHALL\b|\bREQUIRED\b")
+HEADERS = ("**To:**", "**From:**", "**Tip:**")
+
+
+def classify(path: str) -> str:
+    for prefix, cls in CLASSES:
+        if path.startswith(prefix):
+            return cls
+    return "unclassified"
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def changed(root: Path, base: Optional[str], commit: Optional[str]) -> Tuple[List[str], str]:
+    """The changed paths, and the diff text their added lines are read from."""
+    if commit:
+        names = git(root, "diff", "--name-only", commit + "^", commit).split()
+        diff = git(root, "diff", "-U0", commit + "^", commit)
+        return names, diff
+    ref = base or "HEAD"
+    names = set(git(root, "diff", "--name-only", ref).split())
+    diff = git(root, "diff", "-U0", ref)
+    for u in git(root, "ls-files", "--others", "--exclude-standard").split():
+        names.add(u)
+        if u.endswith(".md"):
+            text = (root / u).read_text(encoding="utf-8", errors="replace")
+            body = text.splitlines()
+            # A hunk header, or added_line_numbers records nothing and every NEW file is invisible to the
+            # rule list (found 2026-11-25: a new core proposal's [MUST] was reported as "none added").
+            diff += "\n+++ b/%s\n@@ -0,0 +1,%d @@\n" % (u, len(body)) + "".join("+" + ln + "\n" for ln in body)
+    return sorted(names), diff
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_FIELD = re.compile(r"^\s*([a-z][a-z0-9_]*)\s*:\s*\S")
+
+
+def added_line_numbers(diff: str) -> Dict[str, set]:
+    """Per file, the line numbers (in the new file) the change added."""
+    out: Dict[str, set] = {}
+    cur = None
+    for ln in diff.splitlines():
+        if ln.startswith("+++ "):
+            cur = ln[6:] if ln.startswith("+++ b/") else None
+            if cur is not None:
+                out.setdefault(cur, set())
+            continue
+        m = _HUNK.match(ln)
+        if m and cur:
+            start, count = int(m.group(1)), int(m.group(2) or "1")
+            out[cur].update(range(start, start + count))
+    return out
+
+
+def blocks(lines: List[str]) -> List[Tuple[int, int, bool]]:
+    """The file as (first, last, in_code) blocks, 1-based. A block is a paragraph, a list item or a table
+    row, so a rule that wraps across lines is read whole: F-1's MUST and its 'device' were two lines apart."""
+    out = []
+    i, n, fence = 0, len(lines), False
+    while i < n:
+        ln = lines[i]
+        if ln.lstrip().startswith("```"):
+            fence = not fence
+            i += 1
+            continue
+        if not ln.strip():
+            i += 1
+            continue
+        j = i
+        if fence or ln.lstrip().startswith("|"):
+            out.append((i + 1, i + 1, fence))
+            i += 1
+            continue
+        j = i + 1
+        while j < n and lines[j].strip() and not lines[j].lstrip().startswith(("- ", "* ", "|", "#", "```", ">"))\
+                and not re.match(r"^\s*\d+\.\s", lines[j]):
+            j += 1
+        out.append((i + 1, j, False))
+        i = j
+    return out
+
+
+def needs_pointers(by: Dict[str, List[str]]) -> bool:
+    """A spec or guide edit can move the span a declared pointer was written against, in either corpus."""
+    return "spec" in by or "guide" in by
+
+
+def run_gate(label: str, args: List[str], cwd: Path, env: Optional[Dict[str, str]] = None) -> int:
+    import os
+    e = dict(os.environ)
+    e.update(env or {})
+    r = subprocess.run([sys.executable, str(CLI), *args], cwd=str(cwd), capture_output=True, text=True, env=e)
+    mark = {0: "ok  ", 1: "RED ", 2: "CANNOT LOOK"}.get(r.returncode, "exit %d" % r.returncode)
+    print("  %-11s %s" % (mark, label))
+    if r.returncode:
+        tail = [l for l in (r.stdout + r.stderr).splitlines() if l.strip()][-6:]
+        for l in tail:
+            print("              | " + l[:200])
+    return r.returncode
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="spec preflight", description=__doc__.split("\n")[0])
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--base", help="compare the working tree against this ref (default HEAD)")
+    g.add_argument("--commit", help="replay one commit against its parent")
+    ap.add_argument("--root", default=".", help="corpus repo root (default .)")
+    ap.add_argument("--glossary", help="use this glossary for the glossary gate and coined, instead of the tree's")
+    a = ap.parse_args(argv)
+
+    root = Path(a.root).resolve()
+    try:
+        top = Path(git(root, "rev-parse", "--show-toplevel").strip())
+        names, diff = changed(top, a.base, a.commit)
+    except subprocess.CalledProcessError as ex:
+        print("spec preflight: COULD NOT LOOK — %s" % (ex.stderr or ex).strip())
+        return CANNOT_LOOK
+    here = top.name
+    root = top
+    wt = None
+    if a.commit:
+        # A replay runs every gate on the commit's own files, never on today's.
+        wt = Path("/tmp/spec-preflight-%s" % a.commit)
+        subprocess.run(["git", "-C", str(top), "worktree", "remove", "--force", str(wt)], capture_output=True)
+        try:
+            git(top, "worktree", "add", "-q", "--detach", str(wt), a.commit)
+        except subprocess.CalledProcessError as ex:
+            print("spec preflight: COULD NOT LOOK — %s" % (ex.stderr or ex).strip())
+            return CANNOT_LOOK
+        root = wt
+    try:
+        return _run(a, top, root, here, names, diff)
+    finally:
+        if wt is not None:
+            subprocess.run(["git", "-C", str(top), "worktree", "remove", "--force", str(wt)], capture_output=True)
+
+
+def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> int:
+    other = top.parent / ("entity-system-architecture" if here == "entity-core-protocol" else "entity-core-protocol")
+    if not other.is_dir():
+        print("spec preflight: COULD NOT LOOK — the sibling corpus %s is missing" % other)
+        return CANNOT_LOOK
+    arch = root if here != "entity-core-protocol" else other
+    core = other if here != "entity-core-protocol" else root
+
+    what = ("commit %s against its parent" % a.commit) if a.commit else ("working tree against %s" % (a.base or "HEAD"))
+    print("spec preflight — %s, in %s" % (what, here))
+    if not names:
+        print("  nothing changed.")
+        return 0
+
+    by: Dict[str, List[str]] = {}
+    for n in names:
+        by.setdefault(classify(n), []).append(n)
+    print("\nCHANGED")
+    for cls in sorted(by):
+        print("  %-12s %d  %s" % (cls, len(by[cls]), ", ".join(Path(p).name for p in by[cls][:4])
+                                + (" …" if len(by[cls]) > 4 else "")))
+
+    worst = 0
+    print("\nGATES")
+    worst = max(worst, run_gate("check (this corpus)", ["check"], root))
+    if "spec" in by or "guide" in by:
+        worst = max(worst, run_gate("check (%s)" % other.name, ["check"], root, {"SPEC_CORPUS": str(other)}))
+    if needs_pointers(by):
+        # A declared pointer's authority can live in EITHER corpus, and the map lives in arch: a core fold that
+        # moved a span another document restates passed this preflight green (0.8.3.39, 2026-11-27).
+        worst = max(worst, run_gate("pointers (both corpora)",
+                                    ["pointers", "--namespace-root", str(core), "--gate"], arch))
+    if "spec" in by:
+        since = (a.commit + "^") if a.commit else (a.base or "HEAD")
+        worst = max(worst, run_gate("provenance (proposals in %s)" % other.name,
+                                    ["provenance", "--since", since, "--root", str(root),
+                                     "--proposal-root", str(other)], root))
+    props_all = by.get("proposal", []) + by.get("exploration", [])
+    if props_all:
+        # The changed files themselves, never the corpus scope: that scope's layout is this repo's, and in
+        # entity-core-protocol it found no spec and checked nothing (2026-11-25), while gating a whole corpus
+        # with no baseline would go red on debt nobody touched. The baseline still applies per file.
+        published = [p for p in props_all if (root / p).exists()]
+        if published:
+            worst = max(worst, run_gate("standards --scope published-narrative (%d changed)" % len(published),
+                                        ["standards", "--scope", "published-narrative"]
+                                        + [x for p in published for x in ("--root", p)], root))
+    gloss = Path(a.glossary).resolve() if a.glossary else arch / "glossary" / "GLOSSARY.md"
+    if "glossary" in by:
+        worst = max(worst, run_gate("glossary --gate", ["glossary", "--glossary", str(gloss), "--landed-root",
+                                                        str(core), "--landed-root", str(arch), "--gate"], root))
+    for p in by.get("packet", []):
+        f = root / p
+        if not f.exists():
+            continue
+        head = f.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
+        missing = [h for h in HEADERS if not any(l.startswith(h) for l in head)]
+        print("  %-11s packet header: %s%s" % ("RED " if missing else "ok  ", Path(p).name[:70],
+                                               (" — missing " + ", ".join(missing)) if missing else ""))
+        if missing:
+            worst = max(worst, 1)
+    for p in by.get("unclassified", []):
+        print("  FLAG        unclassified path: %s — say which class it belongs to" % p)
+
+    print("\nNEW RULES and NEW FIELDS — question 8 for each: what operation, parameter and grant does it rest on,"
+          " and which layer owns each term? (review, not gated)")
+    added = added_line_numbers(diff)
+    n_shown = 0
+    for path in sorted(added):
+        if classify(path) not in ("spec", "guide", "proposal") or path.endswith("INDEX.md"):
+            continue
+        f = root / path
+        if not f.exists() or not added[path]:
+            continue
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        for first, last, code in blocks(lines):
+            if not added[path] & set(range(first, last + 1)):
+                continue
+            text = " ".join(l.strip() for l in lines[first - 1:last])
+            if code:
+                m = _FIELD.match(lines[first - 1])
+                if not m:
+                    continue
+                kind = "field"
+            elif NORMATIVE.search(text):
+                kind = "rule "
+            else:
+                continue
+            n_shown += 1
+            print("  %s %s:%d  %s" % (kind, Path(path).name[:50], first, text[:240]))
+    if not n_shown:
+        print("  none added.")
+
+    props = [p for p in by.get("proposal", []) + by.get("exploration", []) if (root / p).exists()]
+    core_props = [p for p in props if here == "entity-core-protocol" and Path(p).name.startswith("PROPOSAL-")]
+    if core_props:
+        # Advisory by the operator's choice (2026-11-28): whether a missing model result blocks a fold, informs, or
+        # blocks after an interval is undecided, so this never moves `worst`.
+        print("\nSECURITY MODEL — a core proposal touching a §1.12 row says what a model found (advisory, not gated)")
+        r = subprocess.run([sys.executable, str(CLI), "secmodel", "--proposal-root", str(core)]
+                           + [str(root / p) for p in core_props], cwd=str(root), capture_output=True, text=True)
+        shown = [l for l in r.stdout.splitlines()[1:] if l.strip() and not l.startswith(("a **Model", "reader mode"))]
+        print("\n".join("  " + l for l in shown) if shown else "  none touched.")
+    if props:
+        print("\nNEW TERMS (coined) — review, not gated")
+        for p in props:
+            r = subprocess.run([sys.executable, str(CLI), "coined", p, "--landed-root", str(core),
+                                "--landed-root", str(arch), "--glossary", str(gloss), "--owed"],
+                               cwd=str(root), capture_output=True, text=True)
+            terms = [t for t in r.stdout.split("\n") if t.strip()]
+            print("  %-60s %d: %s" % (Path(p).name[:60], len(terms), ", ".join(terms[:12])
+                                      + (" …" if len(terms) > 12 else "")))
+
+    print("\n%s" % {0: "preflight: green.", 1: "preflight: RED — a gate above failed.",
+                     2: "preflight: COULD NOT LOOK — a gate above checked nothing."}[min(worst, 2)])
+    return min(worst, 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

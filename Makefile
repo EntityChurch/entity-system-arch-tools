@@ -200,6 +200,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/vocab_selftest.py
 	@$(PYTHON) spec-tool/tests/ledger_selftest.py
 	@$(PYTHON) spec-tool/tests/provenance_selftest.py
+	@$(PYTHON) spec-tool/tests/secmodel_selftest.py
 	@$(PYTHON) spec-tool/tests/scenarios_selftest.py
 	@$(PYTHON) spec-tool/tests/sdksync_selftest.py
 	@$(PYTHON) spec-tool/tests/pointers_selftest.py
@@ -215,6 +216,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/deps_selftest.py
 	@$(PYTHON) spec-tool/tests/frame_selftest.py
 	@$(PYTHON) spec-tool/tests/coined_selftest.py
+	@$(PYTHON) spec-tool/tests/preflight_selftest.py
 	@$(PYTHON) spec-tool/tests/carried_selftest.py
 
 lint: compile

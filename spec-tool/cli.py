@@ -35,6 +35,7 @@ that reads the one shared model (`model.py`) and the one config
     spec disclose [--peer-root P|--gate|--owed|--json]      §5.3a: does a core fold name the cells it crosses
     spec census [--doc …|--drift|--gaps|--json]            normative surface vs the cohort's own citations
     spec vocab  [--prefix …|--owed|--gate|--json]          app-tier TYPE VOCABULARY: does the field converge?
+    spec preflight [--base REF | --commit SHA]  ONE entry point: classify what changed, run the gates it needs, list new rules
     spec coined PROPOSAL --landed-root … [--gate|--owed]  a proposal's words the landed text never uses: declare or drop
     spec glossary --glossary G --landed-root … [--owed|--divergent N|--term T|--classify -|--gate]  the landed text's words it never DEFINES
     spec scenarios PROPOSAL --set SET [--all ROOT] [--gate|--owed]  an authority proposal walked every standing scenario
@@ -43,6 +44,7 @@ that reads the one shared model (`model.py`) and the one config
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
     spec pins [--root …|--gate|--json]                     commit citations a public reader cannot resolve
     spec provenance [--since REF|--proposal-root R|--json] L1: normative spec edit needs a proposal
+    spec secmodel --proposal-root R [--gate|--json]        a core proposal touching §1.12 says what a model found
     spec frame --core-root R [--json]                      §6.3 handler frame: owning handler, every site
     spec check                                             run all three gates (style + standards + coherence)
     spec config [CONFIG.toml]                              print the resolved config
@@ -88,6 +90,7 @@ import coverage
 import census
 import vocab
 import coined
+import preflight
 import glossary
 import scenarios
 import carried
@@ -111,6 +114,7 @@ import sdksync
 import pointers
 import pins
 import provenance
+import secmodel
 import model
 import render
 import standards
@@ -137,6 +141,7 @@ DELEGATES = {
     "census": census.main,
     "vocab": vocab.main,
     "coined": coined.main,
+    "preflight": preflight.main,
     "glossary": glossary.main,
     "scenarios": scenarios.main,
     "carried": carried.main,
@@ -159,6 +164,7 @@ DELEGATES = {
     "sdksync": sdksync.main,
     "pointers": pointers.main,
     "provenance": provenance.main,
+    "secmodel": secmodel.main,
     "pins": pins.main,
     "frame": frame.main,
 }
