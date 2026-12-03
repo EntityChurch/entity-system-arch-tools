@@ -108,6 +108,33 @@ The rules:
                              on this gate's say-so alone would commit the exact
                              defect L3 was ratified on.
 
+Maps — the two rules for `docs/maps/`. A map is the living index of one family
+of work: which documents hold it, what state each is in, what comes next. It
+is undated and edited in place, so its drift is a defect in the same sense an
+INDEX's is. **A map that names a document which moved or was renamed reads as
+current and sends the next session nowhere**, which is the loss maps exist to
+prevent: work redone because the record of it could not be found.
+
+  map-stem-dangling          A backticked document stem in a map
+                             (`PROPOSAL-…`, `EXPLORATION-…`, `SYNTHESIS-…`,
+                             `EXTENSION-…`, `TRACKER-…`, …) resolves to no
+                             `.md` file under the searched trees. A trailing
+                             `*` is a prefix and must match exactly one. A
+                             document that does not exist yet is DECLARED, not
+                             inferred: the line says `unwritten`.
+                             A `ROUTING-…` stem also resolves against the
+                             sibling repositories' packet homes (`docs/outbox`,
+                             `docs/archive/outbox`, `docs/status`): a received
+                             packet lives in its sender's tree. A `PROPOSAL-…`
+                             stem also resolves under a sibling's
+                             `docs/proposals/`: a core proposal lives in the
+                             core repository.
+  map-stem-ambiguous         A prefix stem matches more than one file. `warn`:
+                             the reader can still find it, with effort.
+  map-unindexed              A `MAP-*.md` the map directory's `INDEX.md` does
+                             not name. A map nobody can find from the index is
+                             the same loss one level up.
+
 What it does NOT read, stated so a green run is not read as more than it is.
 Only counts **anchored to a directory** are checkable: the backticked-path form
 and the heading form whose state word names a directory (plus that heading's
@@ -143,6 +170,18 @@ _ALIASES: Dict[str, str] = _LEDGER.get("aliases", {})
 _DOCUMENTS: List[str] = _LEDGER.get("documents", [])
 
 DEFAULT_ROOTS = [(_CFG.corpus_dir / d) for d in _DOCUMENTS]
+_MAP_DIRS: List[str] = _LEDGER.get("map_dirs", [])
+_STEM_SEARCH: List[str] = _LEDGER.get("stem_search", [])
+
+# A backticked document stem: a family prefix, then the rest of the filename
+# without `.md`. Status documents carry lower-case slugs, so case is open after
+# the prefix. A trailing `*` (with or without a hyphen) makes it a prefix.
+STEM_RE = re.compile(
+    r"`((?:PROPOSAL|EXPLORATION|SYNTHESIS|ANALYSIS|REVIEW|WALKTHROUGH|REFERENCE|"
+    r"TRACKER|ROUTING|HANDOFF|BEARINGS|AUDIT|CHECKPOINT|MAP|EXTENSION|SYSTEM|"
+    r"APP-CONVENTION|GUIDE|SDK|DOMAIN|ROADMAP)-[A-Za-z0-9][A-Za-z0-9._-]*?)(-?\*)?`")
+# The declared exemption: a document named before it exists.
+UNWRITTEN_RE = re.compile(r"\bunwritten\b", re.IGNORECASE)
 
 # ``**`active/extensions/` — 18**`` — a backticked relative path ending in `/`,
 # then an em-dash (or hyphen), then the count. The trailing `/` is required: it
@@ -459,6 +498,109 @@ def analyze_states(base: Path) -> List[Tuple[Path, Finding]]:
     return out
 
 
+
+def stem_index(corpus: Path, search: List[str]) -> Dict[str, List[Path]]:
+    """{stem: [paths]} over every `.md` under the searched trees."""
+    idx: Dict[str, List[Path]] = {}
+    for d in search:
+        root = corpus / d
+        if root.is_file() and root.suffix == ".md":
+            idx.setdefault(root.stem, []).append(root)
+        elif root.is_dir():
+            for p in root.rglob("*.md"):
+                idx.setdefault(p.stem, []).append(p)
+    return idx
+
+
+def analyze_map(text: str, idx: Dict[str, List[Path]]) -> Tuple[List[Finding], int]:
+    """(findings, stems seen). The count is part of the answer: a map with no
+    resolvable stems is a pattern that stopped matching, not a clean map."""
+    out: List[Finding] = []
+    seen = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if UNWRITTEN_RE.search(line):
+            continue
+        for m in STEM_RE.finditer(line):
+            seen += 1
+            stem, star = m.group(1), m.group(2)
+            if star:
+                hits = [k for k in idx if k.startswith(stem)]
+                if not hits:
+                    out.append(Finding("map-stem-dangling", n, "`%s*` matches no document" % stem))
+                elif len(hits) > 1:
+                    out.append(Finding("map-stem-ambiguous", n,
+                                       "`%s*` matches %d documents" % (stem, len(hits))))
+            elif stem not in idx:
+                out.append(Finding("map-stem-dangling", n, "`%s` resolves to no document" % stem))
+    return out, seen
+
+
+# A packet lives in its SENDER's tree, so a map that cites a received packet by its
+# full stem -- the citation form the routing rule requires -- names a file in a sibling
+# repository. Searching only this corpus reported every received packet as dangling
+# (2026-11-11: the identity map's two inbound packets from core-go), which pushes an
+# author toward the abbreviated citation the rule forbids. The homes are the inbound
+# gate's: a packet's current home, its archive, and the pre-2026-09-27 home.
+PACKET_HOMES = ("docs/outbox", "docs/archive/outbox", "docs/status")
+
+# A proposal also lives where its tier's rule puts it: a core proposal is in the core
+# repository's `docs/proposals/` and nowhere else, so a map that cites one by stem names
+# a file in a sibling (2026-11-11: the identity map citing core's post-0.8.3.33 -a
+# draft, the companion of a ROLE draft). Only a sibling's proposal tree counts; a
+# PROPOSAL-* file anywhere else in a sibling still resolves to nothing.
+PROPOSAL_HOME = "docs/proposals"
+
+
+def sibling_packet_index(corpus: Path, peers: Optional[Path] = None) -> Dict[str, List[Path]]:
+    """{stem: [paths]} over every `ROUTING-*.md` in a sibling repository's packet homes.
+    `peers` defaults to the corpus's parent, the directory the sibling repos share."""
+    idx: Dict[str, List[Path]] = {}
+    base = peers if peers is not None else corpus.resolve().parent
+    if not base.is_dir():
+        return idx
+    # An unreadable directory adds nothing, which fails closed: a stem it would
+    # have resolved is reported dangling, never silently passed.
+    for repo in sorted(base.iterdir()):
+        try:
+            if not repo.is_dir() or repo.resolve() == corpus.resolve():
+                continue
+            for home in PACKET_HOMES:
+                d = repo / home
+                if d.is_dir():
+                    for p in d.glob("ROUTING-*.md"):
+                        idx.setdefault(p.stem, []).append(p)
+            d = repo / PROPOSAL_HOME
+            if d.is_dir():
+                for p in d.rglob("PROPOSAL-*.md"):
+                    idx.setdefault(p.stem, []).append(p)
+        except OSError:
+            continue
+    return idx
+
+
+def analyze_map_dir(mdir: Path, corpus: Path, search: List[str],
+                    peers: Optional[Path] = None
+                    ) -> Tuple[List[Tuple[Path, Finding]], int, int]:
+    """(findings by file, maps scanned, stems seen) for one map directory."""
+    out: List[Tuple[Path, Finding]] = []
+    idx = stem_index(corpus, search)
+    for k, v in sibling_packet_index(corpus, peers).items():
+        idx.setdefault(k, []).extend(v)
+    maps = sorted(mdir.glob("*.md"))
+    index = mdir / "INDEX.md"
+    index_text = index.read_text(encoding="utf-8") if index.is_file() else ""
+    seen = 0
+    for p in maps:
+        txt = p.read_text(encoding="utf-8")
+        fs, k = analyze_map(txt, idx)
+        seen += k
+        out.extend((p, f) for f in fs)
+        if p.name.startswith("MAP-") and p.stem not in index_text:
+            out.append((index if index.is_file() else p,
+                        Finding("map-unindexed", 1, "`%s` is not named in INDEX.md" % p.stem)))
+    return out, len(maps), seen
+
+
 def rel(p: Path) -> str:
     try:
         return str(p.relative_to(Path.cwd()))
@@ -507,6 +649,20 @@ def run_check(roots: List[Path], as_json: bool) -> int:
         for prop, sf in analyze_states(doc.parent):
             report.setdefault(rel(prop), []).append(sf)
 
+    # Maps: a ledger document whose directory is a declared map directory has
+    # its siblings' stems resolved against the corpus.
+    n_maps = n_stems = 0
+    for doc, _ in docs:
+        for md in _MAP_DIRS:
+            parts = Path(md).parts
+            if tuple(doc.parent.parts[-len(parts):]) == parts:
+                corpus = doc.parent.parents[len(parts) - 1]
+                found, nm, ns = analyze_map_dir(doc.parent, corpus, _STEM_SEARCH)
+                n_maps += nm
+                n_stems += ns
+                for pth, mf in found:
+                    report.setdefault(rel(pth), []).append(mf)
+
     n_error = sum(1 for fs in report.values() for x in fs if x.severity() == "error")
 
     if as_json:
@@ -514,7 +670,8 @@ def run_check(roots: List[Path], as_json: bool) -> int:
                      "text": x.text} for x in fs] for rp, fs in report.items()}
         print(json.dumps({"summary": {"errors": n_error, "files": len(report),
                                       "scanned": len(docs), "claims": n_claims,
-                                      "proposals": n_proposals},
+                                      "proposals": n_proposals, "maps": n_maps,
+                                      "stems": n_stems},
                           "findings": out}, indent=2))
         return 1 if n_error else 0
 
@@ -526,9 +683,9 @@ def run_check(roots: List[Path], as_json: bool) -> int:
 
     # The claim count is part of the answer: 0 findings over 0 claims is a
     # pattern that stopped matching, not a document that came out true.
-    print("\nscanned %d ledger doc(s), %d anchored claim(s), %d active proposal(s) — "
-          "%d file(s) flagged, %d error(s)."
-          % (len(docs), n_claims, n_proposals, len(report), n_error))
+    print("\nscanned %d ledger doc(s), %d anchored claim(s), %d active proposal(s), "
+          "%d map(s) naming %d document stem(s) — %d file(s) flagged, %d error(s)."
+          % (len(docs), n_claims, n_proposals, n_maps, n_stems, len(report), n_error))
     return 1 if n_error else 0
 
 

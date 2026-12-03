@@ -286,6 +286,95 @@ with tempfile.TemporaryDirectory() as tmp:
            not [f for pth, f in ledger.analyze_states(b3) if pth.name == "D.md"])
 
     # ----------------------------------------------------------------------
+    # Maps: every stem a map names resolves, and every map is indexed.
+    # ----------------------------------------------------------------------
+    print("maps")
+    with tempfile.TemporaryDirectory() as t4:
+        c = Path(t4)
+        (c / "docs" / "proposals" / "active").mkdir(parents=True)
+        (c / "docs" / "proposals" / "active" / "PROPOSAL-REAL-ONE.md").write_text("x", encoding="utf-8")
+        (c / "docs" / "proposals" / "active" / "PROPOSAL-TWIN-A.md").write_text("x", encoding="utf-8")
+        (c / "docs" / "proposals" / "active" / "PROPOSAL-TWIN-B.md").write_text("x", encoding="utf-8")
+        (c / "specs").mkdir()
+        (c / "specs" / "SYSTEM-THING.md").write_text("x", encoding="utf-8")
+        md = c / "docs" / "maps"
+        md.mkdir()
+        (md / "INDEX.md").write_text("| `MAP-ONE` | the one map |\n", encoding="utf-8")
+        (md / "MAP-ONE.md").write_text(
+            "rests on `PROPOSAL-REAL-ONE` and `SYSTEM-THING` §2\n"
+            "and `PROPOSAL-REAL-*` by prefix\n"
+            "but `PROPOSAL-GONE` moved\n"
+            "and `PROPOSAL-TWIN-*` is ambiguous\n"
+            "`EXTENSION-NOT-YET` (unwritten)\n", encoding="utf-8")
+        (md / "MAP-ORPHAN.md").write_text("`PROPOSAL-REAL-ONE`\n", encoding="utf-8")
+        found, nmaps, nstems = ledger.analyze_map_dir(md, c, ["docs/proposals", "specs", "docs/maps"])
+        by = sorted((p.name, f.rule, f.line) for p, f in found)
+        ok("a stem that resolves is silent; exact, section-suffixed and prefix forms",
+           not [x for x in by if x[0] == "MAP-ONE.md" and x[2] in (1, 2)], "got %r" % by)
+        ok("a stem that resolves to nothing is dangling",
+           ("MAP-ONE.md", "map-stem-dangling", 3) in by, "got %r" % by)
+        ok("a prefix matching two files is ambiguous, not dangling",
+           ("MAP-ONE.md", "map-stem-ambiguous", 4) in by, "got %r" % by)
+        ok("a line declaring `unwritten` is exempt",
+           not [x for x in by if x[2] == 5], "got %r" % by)
+        ok("a map the INDEX does not name is unindexed",
+           ("INDEX.md", "map-unindexed", 1) in by, "got %r" % by)
+        ok("...and an indexed map is not", not [x for x in by if "MAP-ONE" in x[0] and x[1] == "map-unindexed"])
+        ok("the stems SEEN are counted, so a pattern that stopped matching is visible",
+           nmaps == 3 and nstems >= 6, "maps=%d stems=%d" % (nmaps, nstems))
+
+    # A received packet lives in its sender's tree: a ROUTING stem resolves
+    # against the sibling repositories' packet homes, and nothing else does.
+    print("maps: a received packet resolves in its sender's tree")
+    with tempfile.TemporaryDirectory() as t5:
+        peers = Path(t5)
+        c = peers / "us"
+        (c / "docs" / "maps").mkdir(parents=True)
+        (c / "docs" / "maps" / "INDEX.md").write_text("| `MAP-ONE` |\n", encoding="utf-8")
+        (peers / "them" / "docs" / "outbox").mkdir(parents=True)
+        (peers / "them" / "docs" / "outbox" / "ROUTING-2026-11-11-a-us-a-reply.md").write_text("x", encoding="utf-8")
+        (peers / "them" / "docs" / "outbox" / "PROPOSAL-THEIRS.md").write_text("x", encoding="utf-8")
+        (peers / "old" / "docs" / "archive" / "outbox").mkdir(parents=True)
+        (peers / "old" / "docs" / "archive" / "outbox" / "ROUTING-2026-09-01-a-us-old.md").write_text("x", encoding="utf-8")
+        (c / "docs" / "maps" / "MAP-ONE.md").write_text(
+            "`ROUTING-2026-11-11-a-us-a-reply`\n"
+            "`ROUTING-2026-09-01-a-us-old`\n"
+            "`ROUTING-2026-11-11-z-nobody-sent-this`\n"
+            "`PROPOSAL-THEIRS`\n", encoding="utf-8")
+        found, _, _ = ledger.analyze_map_dir(c / "docs" / "maps", c, ["docs/maps"], peers)
+        by = sorted((p.name, f.rule, f.line) for p, f in found)
+        ok("a packet in a sibling's outbox resolves", not [x for x in by if x[2] == 1], "got %r" % by)
+        ok("...and in a sibling's archive", not [x for x in by if x[2] == 2], "got %r" % by)
+        ok("a packet nobody holds is still dangling",
+           ("MAP-ONE.md", "map-stem-dangling", 3) in by, "got %r" % by)
+        ok("a non-packet stem does NOT resolve in a sibling's tree",
+           ("MAP-ONE.md", "map-stem-dangling", 4) in by, "got %r" % by)
+
+    # A core proposal lives in the core repository's proposal tree, and a map
+    # cites it there; a PROPOSAL-* file outside a sibling's proposal tree does not count.
+    print("maps: a sibling's proposal resolves in its proposal tree only")
+    with tempfile.TemporaryDirectory() as t6:
+        peers = Path(t6)
+        c = peers / "us"
+        (c / "docs" / "maps").mkdir(parents=True)
+        (c / "docs" / "maps" / "INDEX.md").write_text("| `MAP-ONE` |\n", encoding="utf-8")
+        (peers / "core" / "docs" / "proposals" / "active").mkdir(parents=True)
+        (peers / "core" / "docs" / "proposals" / "active" / "PROPOSAL-CORE-DRAFT.md").write_text("x", encoding="utf-8")
+        (peers / "core" / "docs" / "research").mkdir(parents=True)
+        (peers / "core" / "docs" / "research" / "PROPOSAL-STRAY.md").write_text("x", encoding="utf-8")
+        (c / "docs" / "maps" / "MAP-ONE.md").write_text(
+            "`PROPOSAL-CORE-DRAFT`\n"
+            "`PROPOSAL-STRAY`\n"
+            "`PROPOSAL-NOBODY-WROTE`\n", encoding="utf-8")
+        found, _, _ = ledger.analyze_map_dir(c / "docs" / "maps", c, ["docs/maps"], peers)
+        by = sorted((p.name, f.rule, f.line) for p, f in found)
+        ok("a proposal in a sibling's proposal tree resolves", not [x for x in by if x[2] == 1], "got %r" % by)
+        ok("a PROPOSAL-* file outside it does not",
+           ("MAP-ONE.md", "map-stem-dangling", 2) in by, "got %r" % by)
+        ok("a proposal nobody holds is still dangling",
+           ("MAP-ONE.md", "map-stem-dangling", 3) in by, "got %r" % by)
+
+    # ----------------------------------------------------------------------
     # The three-valued contract: scanning nothing is not passing.
     # ----------------------------------------------------------------------
     print("could-not-look")

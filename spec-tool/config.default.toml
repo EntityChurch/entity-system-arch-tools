@@ -343,7 +343,15 @@ charter-rule-missing = "error"
 # to gate, which is reported as could-not-look (exit 2), never as a pass.
 # Listing a document a repo does not carry is safe: absent files are skipped,
 # and only a total absence of all of them is the could-not-look case.
-documents = ["docs/proposals/INDEX.md", "docs/research/INDEX.md"]
+documents = ["docs/proposals/INDEX.md", "docs/research/INDEX.md", "docs/maps/INDEX.md"]
+# A map directory: every `.md` beside its INDEX.md has its document stems
+# resolved against `stem_search`. Maps are living indexes over a family of
+# work; a stem that moved or was renamed leaves the map reading as current
+# while sending the next reader nowhere.
+map_dirs = ["docs/maps"]
+stem_search = ["docs/proposals", "docs/research", "docs/status", "docs/outbox",
+               "docs/archive", "docs/maps", "specs", "guides", "ROADMAP-APPLICATIONS.md",
+               "ROADMAP-EXTENSIONS.md", "ROADMAP-SDK.md"]
 
 [analyzer.ledger.rules]
 declared-count-mismatch = "error"
@@ -363,6 +371,12 @@ proposal-state-mismatch = "error"
 # rather than a sweep, so it should be visible without gating a push. Promote to
 # error once the count reaches zero and the habit is "a status carries a date".
 proposal-undated-status = "warn"
+# Maps (`docs/maps/`). A stem resolving to nothing is a map sending its reader
+# nowhere while reading as current. A document named before it exists is
+# declared on its line with the word `unwritten`.
+map-stem-dangling = "error"
+map-stem-ambiguous = "warn"
+map-unindexed = "error"
 
 # Heading-parenthetical abbreviations -> the subdirectory each stands for, as in
 # `## 1. Active — 25 files (ext 14 · app 5 · process 6 · core 0)`. Corpus
