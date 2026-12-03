@@ -37,6 +37,12 @@ WHAT IT REPORTS
 * `single-seat` — exactly one seat emits a declared convention tag. The
   convention's whole purpose is that two front-ends produce byte-compatible
   entities; one implementation has not tested that claim.
+* `implemented-from-proposal` — a seat emits a tag in a family only an ACTIVE
+  proposal declares (`docs/proposals/active/`). Printed, never gated: building a
+  draft is what the seats are asked to do. Until 2026-11-10 this case produced
+  no finding of any kind and printed like a clean run.
+* NOT MEASURED — emitted tags in a family nothing declares, counted by family so
+  a clean run says what it did not look at.
 * `divergent-family` ⭐ — two or more seats emit tags under the SAME convention
   prefix and share **none** of them. That is the `offer` shape stated
   mechanically, and it is the finding no other instrument in this toolkit can
@@ -113,7 +119,11 @@ _TAG_RE = re.compile(_TAG)
 
 # The three declaring forms. Anything else is `mentioned`.
 _DECL_CDDL_FIELD = re.compile(r'type\s*:\s*"(' + _TAG + r')"')
-_DECL_CDDL_NOTE = re.compile(r';.*\btype\s*=\s*(' + _TAG + r')\b')
+_DECL_CDDL_NOTE = re.compile(r';.*\btype\s*=?\s*(' + _TAG + r')\b')
+# The type-system definition form, `app/files/folder := {` — how the draft
+# conventions declare a type (ENTITY-NATIVE-TYPE-SYSTEM's own spelling). Unread
+# until 2026-11-10, so two drafts' whole vocabularies counted as undeclared.
+_DECL_TYPEDEF = re.compile(r'^\s*(' + _TAG + r')\s*:=\s*\{')
 _DECL_TABLE_ROW = re.compile(r'^\s*\|\s*`(' + _TAG + r')`\s*\|')
 
 _LITERAL_RE = re.compile(r'"(' + _TAG + r'/?)"')
@@ -205,7 +215,38 @@ def scan_corpus(corpus: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]],
     specs = corpus / "specs"
     if not specs.is_dir():
         return declared, mentioned, param, pinned
-    for p in sorted(specs.rglob("*.md")):
+    _scan_tree(corpus, specs, declared, mentioned, param, pinned)
+    # A token DECLARED as a type is a type, whatever else it looks like. A spec
+    # that both declares `app/x` and writes `/{peer}/app/x` has declared it, and
+    # the path form must not launder it out of the vocabulary.
+    for t in list(pinned):
+        if t in declared:
+            del pinned[t]
+    return declared, mentioned, param, pinned
+
+
+PROPOSALS = Path("docs") / "proposals" / "active"
+
+
+def scan_proposals(corpus: Path) -> Dict[str, Set[str]]:
+    """tag -> proposal paths, for tags an ACTIVE proposal declares.
+
+    Kept apart from `declared` on purpose. A draft convention is a prototype
+    specification the seats are told to build against, so a seat emitting its
+    tags is doing what was asked — and before this was read at all, such a tag
+    sat in a family `specs/` does not know and produced NO finding of any kind,
+    printing like a clean run (browser-rust, 2026-11-10, `app/files/*`).
+    """
+    declared: Dict[str, Set[str]] = defaultdict(set)
+    root = corpus / PROPOSALS
+    if root.is_dir():
+        _scan_tree(corpus, root, declared, defaultdict(set), defaultdict(set),
+                   defaultdict(set))
+    return declared
+
+
+def _scan_tree(corpus: Path, top: Path, declared, mentioned, param, pinned) -> None:
+    for p in sorted(top.rglob("*.md")):
         rel = str(p.relative_to(corpus))
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -217,7 +258,7 @@ def scan_corpus(corpus: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]],
             if "app/" not in line:
                 continue
             hits = set()
-            for rx in (_DECL_CDDL_FIELD, _DECL_CDDL_NOTE):
+            for rx in (_DECL_CDDL_FIELD, _DECL_CDDL_NOTE, _DECL_TYPEDEF):
                 for m in rx.finditer(line):
                     hits.add(m.group(1))
             m = _DECL_TABLE_ROW.match(line)
@@ -232,13 +273,6 @@ def scan_corpus(corpus: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]],
             for t in _TAG_RE.findall(line):
                 if t not in hits:
                     mentioned[t].add(rel)
-    # A token DECLARED as a type is a type, whatever else it looks like. A spec
-    # that both declares `app/x` and writes `/{peer}/app/x` has declared it, and
-    # the path form must not launder it out of the vocabulary.
-    for t in list(pinned):
-        if t in declared:
-            del pinned[t]
-    return declared, mentioned, param, pinned
 
 
 def parametric_home(tag: str, param: Dict[str, Set[str]]) -> Optional[str]:
@@ -435,6 +469,27 @@ def scan(corpus: Path, prefix: Optional[str] = None) -> Tuple[int, dict]:
                 {"family": fam,
                  "per_seat": {k: sorted(v) for k, v in sorted(per.items())}})
 
+    # Tags OUTSIDE every family specs/ declares. Before 2026-11-10 these were
+    # dropped without a word. Two kinds, both PRINTED and never gated:
+    # a family an active proposal declares (the seat is building a draft, as
+    # it was told to), and a family nothing declares (often a seat's own
+    # namespace, which is legitimate) — counted, so a green run says what it
+    # did not measure.
+    proposed = scan_proposals(corpus)
+    proposed_fams = {family(t) for t in proposed} - known
+    from_proposal: List[dict] = []
+    unmeasured: Dict[str, Set[str]] = defaultdict(set)
+    for t in sorted(impl):
+        fam = family(t)
+        if fam in known or not keep(t):
+            continue
+        if fam in proposed_fams:
+            from_proposal.append(
+                {"tag": t, "family": fam, "seats": sorted(impl[t]),
+                 "proposals": sorted(proposed.get(t, ()))})
+        else:
+            unmeasured[fam].add(t)
+
     families = {}
     for fam in sorted(known | {family(t) for t in impl if family(t) in known}):
         if prefix is not None and fam != prefix:
@@ -459,7 +514,9 @@ def scan(corpus: Path, prefix: Optional[str] = None) -> Tuple[int, dict]:
         "missing_seats": missing, "families": families,
         "declared_total": len([t for t in declared if keep(t)]),
         "implemented_total": len([t for t in impl if keep(t)]),
-        "findings": {k: v for k, v in findings.items() if v}}
+        "findings": {k: v for k, v in findings.items() if v},
+        "implemented_from_proposal": from_proposal,
+        "unmeasured": {k: sorted(v) for k, v in sorted(unmeasured.items())}}
     code = FINDINGS if res["findings"] else CLEAN
     return code, res
 
@@ -530,6 +587,25 @@ def report(res: dict, gate: bool, owed: bool) -> None:
                 if it.get("tests_only"):
                     extra = "  (test-only in " + ", ".join(it["tests_only"]) + ")"
                 print(f"  {it['tag']:<32} {', '.join(it['specs'])}{extra}")
+        print()
+
+    fp = res.get("implemented_from_proposal", [])
+    if fp:
+        print(f"implemented-from-proposal — {len(fp)} (printed, never gated: "
+              f"a draft the seats are told to build against)")
+        for it in fp:
+            src = ("declared in " + ", ".join(Path(x).name for x in it["proposals"])
+                   if it["proposals"] else "family declared by a proposal; "
+                   "this tag is not")
+            print(f"  {it['tag']:<32} {', '.join(it['seats'])}  ({src})")
+        print()
+    um = res.get("unmeasured", {})
+    if um:
+        n = sum(len(v) for v in um.values())
+        print(f"NOT MEASURED: {n} emitted tag(s) in {len(um)} famil(ies) that "
+              f"neither specs/ nor {PROPOSALS}/ declares — a seat's own "
+              f"namespace is legitimate; this line says what a clean run did "
+              f"not look at: " + ", ".join(f"app/{k}/*" for k in um))
         print()
 
     print(f"{res['declared_total']} declared tag(s) · "

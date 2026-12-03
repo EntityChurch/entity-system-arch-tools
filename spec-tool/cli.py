@@ -28,11 +28,14 @@ that reads the one shared model (`model.py`) and the one config
     spec register [--gate|--owed|--json]                   design docs findable by the QUESTION
     spec inbound [--gate|--owed|--peers D|--json]          packets addressed to us vs our ledger
     spec inventory [--gate|--owed|--update-baseline]        conformance rows: addressable, or only quotable
+    spec realize [--gate|--owed|--update-baseline]          app conventions: what each rule rests on, and does it exist
+    spec opsync  [--gate|--owed|--update-baseline]          extension header vs manifest vs SDK §14.1: the same operations?
     spec declare [--gate|--owed|--update-baseline]          the §3.3 dependency contract, all seven fields
     spec disclose [--peer-root P|--gate|--owed|--json]      §5.3a: does a core fold name the cells it crosses
     spec census [--doc …|--drift|--gaps|--json]            normative surface vs the cohort's own citations
     spec vocab  [--prefix …|--owed|--gate|--json]          app-tier TYPE VOCABULARY: does the field converge?
     spec coined PROPOSAL --landed-root … [--gate|--owed]  a proposal's words the landed text never uses: declare or drop
+    spec carried PROPOSAL --backlog T --home H [--gate]    backlog rows homed to a fold vs the fold's index
     spec sdksync [--root …|--json|--unpinned|--update]      SDK restatements vs their sources
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
     spec pins [--root …|--gate|--json]                     commit citations a public reader cannot resolve
@@ -82,6 +85,7 @@ import coverage
 import census
 import vocab
 import coined
+import carried
 import charter
 import guidance
 import roster
@@ -92,6 +96,8 @@ import expiry
 import ledger
 import inbound
 import inventory
+import realize
+import opsync
 import declare
 import disclose
 import register
@@ -125,6 +131,7 @@ DELEGATES = {
     "census": census.main,
     "vocab": vocab.main,
     "coined": coined.main,
+    "carried": carried.main,
     "charter": charter.main,
     "guidance": guidance.main,
     "roster": roster.main,
@@ -135,6 +142,8 @@ DELEGATES = {
     "ledger": ledger.main,
     "inbound": inbound.main,
     "inventory": inventory.main,
+    "realize": realize.main,
+    "opsync": opsync.main,
     "declare": declare.main,
     "disclose": disclose.main,
     "register": register.main,

@@ -101,6 +101,19 @@ def run():
         check("runs session" not in undeclared
               and "runs session" in [d["term"] for d in res["proposals"][0]["declared"]],
               "a declaration is tokenized like the prose: 'runs a session' declares 'runs session'")
+        phrase = write(base, "p/PHRASE.md",
+            "# Proposal\n**Term:** the counted next step — a next step that counts\n"
+            + "A link has a counted next step. " * 4)
+        code, res = coined.scan([phrase], [landed])
+        check("counted next" not in [u["term"] for u in res["proposals"][0]["undeclared"]]
+              and "counted next" in [d["term"] for d in res["proposals"][0]["declared"]],
+              "a declared phrase declares its grams: 'the counted next step' covers 'counted next'")
+        short = write(base, "p/SHORT.md",
+            "# Proposal\n**Term:** held group — a group this peer binds\n"
+            + "The held group sign set is kept. " * 4)
+        code, res = coined.scan([short], [landed])
+        check("group sign" in [u["term"] for u in res["proposals"][0]["undeclared"]],
+              "a two-word declaration declares only itself, never a gram beside it")
         code, res = coined.scan([prop], [landed])
         terms = [u["term"] for u in res["proposals"][0]["undeclared"]]
         check("held" not in terms and "group" not in terms,

@@ -90,7 +90,7 @@ EMBED_SPEC = """# APP-CONVENTION-EMBED
 """
 
 
-def build(specs, seats):
+def build(specs, seats, proposals=None):
     """(corpus_root, cleanup) with sibling seat trees beside it."""
     tmp = tempfile.TemporaryDirectory()
     base = Path(tmp.name)
@@ -98,6 +98,10 @@ def build(specs, seats):
     (corpus / "specs" / "applications").mkdir(parents=True)
     for name, text in specs.items():
         (corpus / "specs" / "applications" / name).write_text(text)
+    for name, text in (proposals or {}).items():
+        d = corpus / "docs" / "proposals" / "active" / "applications"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(text)
     for seat, files in seats.items():
         for rel, text in files.items():
             p = base / seat / rel
@@ -106,8 +110,9 @@ def build(specs, seats):
     return corpus, tmp
 
 
-def run(specs, seats, app_seats=("seat-a", "seat-b"), prefix=None):
-    corpus, tmp = build(specs, seats)
+def run(specs, seats, app_seats=("seat-a", "seat-b"), prefix=None,
+        proposals=None):
+    corpus, tmp = build(specs, seats, proposals)
     old_seats, old_app = vocab._seats, vocab._app_tier
     vocab._seats = lambda: {                                  # noqa: SLF001
         "seat-a": {"path": "seat-a", "source": ["*.rs"], "skip": []},
@@ -308,6 +313,61 @@ def main() -> int:
         prefix="site")
     ok("--prefix scopes the run to one family",
        not kinds(res).get("divergent-family"), kinds(res))
+
+    # -- 12. a tag a PROPOSAL declares is reported, never silent -----------
+    # browser-rust, 2026-11-10: `app/files/*` emitted by product code, declared
+    # only by a draft convention, and the run printed like a clean one.
+    files_prop = """# PROPOSAL — FILES
+
+```cddl
+folder = { type: "app/files/folder", data: { label: tstr } }
+```
+"""
+    code, res = run(
+        {"SHARE.md": SHARE_SPEC},
+        {"seat-a": {"f.rs": 'const F: &str = "app/files/folder";\n'
+                            'const O: &str = "app/seat-a/own";'},
+         "seat-b": {"f.go": 'const T = "app/share/record"'}},
+        proposals={"PROPOSAL-FILES.md": files_prop})
+    fp = [i["tag"] for i in res.get("implemented_from_proposal", [])]
+    ok("a tag only a proposal declares is implemented-from-proposal",
+       fp == ["app/files/folder"], res.get("implemented_from_proposal"))
+    ok("implemented-from-proposal is never a gated finding",
+       "app/files/folder" not in tags(res, "implemented-undeclared"), kinds(res))
+    ok("a family nothing declares is counted as NOT MEASURED, not dropped",
+       res.get("unmeasured", {}).get("seat-a") == ["app/seat-a/own"],
+       res.get("unmeasured"))
+    _c2, res2 = run(
+        {"SHARE.md": SHARE_SPEC},
+        {"seat-a": {"f.rs": 'const F: &str = "app/files/folder";'},
+         "seat-b": {"f.go": 'const T = "app/share/record"'}})
+    ok("with no proposal, the same tag is NOT MEASURED (the old silence, now said)",
+       res2.get("unmeasured", {}).get("files") == ["app/files/folder"]
+       and not res2.get("implemented_from_proposal"), res2.get("unmeasured"))
+
+    # -- 13. the draft conventions' own declaration forms ------------------
+    typedef_prop = """# PROPOSAL
+
+```
+app/files/file := {
+  fields: { content: {type_ref: "primitive/hash"} }
+}
+```
+
+```cddl
+dataset-index = {                      ; type app/application/dataset-index
+}
+```
+"""
+    _c, res = run(
+        {"SHARE.md": SHARE_SPEC},
+        {"seat-a": {"f.rs": 'const F: &str = "app/files/file";\n'
+                            'const D: &str = "app/application/dataset-index";'},
+         "seat-b": {"f.go": 'const T = "app/share/record"'}},
+        proposals={"P.md": typedef_prop})
+    fp = sorted(i["tag"] for i in res.get("implemented_from_proposal", []))
+    ok("`TAG := {` and `; type TAG` are declarations",
+       fp == ["app/application/dataset-index", "app/files/file"], fp)
 
     print()
     if FAILURES:

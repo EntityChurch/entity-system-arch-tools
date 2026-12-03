@@ -172,7 +172,7 @@ compile:
 		spec-tool/standards.py spec-tool/style.py spec-tool/corpus.py \
 		spec-tool/coherence.py spec-tool/ledger.py spec-tool/provenance.py \
 		spec-tool/pins.py spec-tool/inbound.py spec-tool/frame.py \
-		spec-tool/convergence.py spec-tool/config.py && echo "✓ spec-tool package compiles"
+		spec-tool/convergence.py spec-tool/config.py spec-tool/carried.py && echo "✓ spec-tool package compiles"
 
 # --- ADR-0019 Tier-1 verbs (over the tool's OWN code) -----------------------
 # This is a stdlib-only Python tool (no third-party deps — see AGENTS.md), so
@@ -205,11 +205,14 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/register_selftest.py
 	@$(PYTHON) spec-tool/tests/inbound_selftest.py
 	@$(PYTHON) spec-tool/tests/inventory_selftest.py
+	@$(PYTHON) spec-tool/tests/realize_selftest.py
+	@$(PYTHON) spec-tool/tests/opsync_selftest.py
 	@$(PYTHON) spec-tool/tests/declare_selftest.py
 	@$(PYTHON) spec-tool/tests/disclose_selftest.py
 	@$(PYTHON) spec-tool/tests/deps_selftest.py
 	@$(PYTHON) spec-tool/tests/frame_selftest.py
 	@$(PYTHON) spec-tool/tests/coined_selftest.py
+	@$(PYTHON) spec-tool/tests/carried_selftest.py
 
 lint: compile
 

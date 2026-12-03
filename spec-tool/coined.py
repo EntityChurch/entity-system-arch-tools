@@ -109,9 +109,15 @@ def declared_terms(text: str) -> Set[str]:
             # Tokenize as grams() does. Its word pattern drops one-letter words, so the
             # prose "runs a session" yields the gram "runs session", and a declaration
             # kept verbatim could never match it — a term that cannot be declared.
-            term = " ".join(_WORD.findall(term))
-            if term:
-                terms.add(term)
+            words = _WORD.findall(term)
+            if words:
+                terms.add(" ".join(words))
+            # A declared phrase declares the grams the prose makes of it. Candidates are
+            # adjacent-pair grams, so "the anchor's controller" in the prose is counted as
+            # "anchor controller", and a declaration kept only whole could never cover it.
+            if len(words) > 2:
+                terms.update("%s %s" % (a, b) for a, b in zip(words, words[1:])
+                             if a not in STOPWORDS and b not in STOPWORDS)
     return terms
 
 

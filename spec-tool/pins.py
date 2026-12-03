@@ -106,6 +106,16 @@ from typing import Dict, List, Optional, Tuple
 # content hash and is deliberately outside it.
 TOKEN = re.compile(r"`([0-9a-f]{7,40})`")
 
+# A BARE hex run — the same range, not in backticks, not part of a longer word
+# or a 64-hex digest. Planted 2026-11-10: `commit <40 hex>` and `fixed in <7
+# hex>` in a published proposal passed both `pins` and `standards`, because the
+# only citation this gate knew was the backticked one. A bare run has no
+# citation SHAPE, so it is reported only when it RESOLVES to a commit in a repo
+# searched — resolution is the evidence its shape does not give. One that
+# resolves nowhere is counted (`bare_unresolved`), never a finding.
+BARE = re.compile(r"(?<![0-9A-Za-z])([0-9a-f]{7,40})(?![0-9A-Za-z])")
+BACKTICKED = re.compile(r"`[^`]*`")
+
 # CANONICAL-DOCS.toml declares paths as `path = "..."` or `file = "..."`.
 # A declaration is a FILE or a DIRECTORY: `[[keep_tree]]` declares a whole
 # directory as product, and everything prose under it publishes. Both spellings
@@ -348,8 +358,9 @@ def scan(root: Path, branch: str, siblings: List[Path]) -> Tuple[int, dict]:
     branch = ref
 
     findings: List[dict] = []
-    scanned = considered = noise_dropped = 0
+    scanned = considered = noise_dropped = bare_unresolved = bare_checked = 0
     verdict_cache: Dict[str, dict] = {}
+    bare_cache: Dict[str, dict] = {}
 
     for rel in decl:
         f = root / rel
@@ -398,12 +409,35 @@ def scan(root: Path, branch: str, siblings: List[Path]) -> Tuple[int, dict]:
                 if v["rule"]:
                     findings.append({"file": rel, "line": lineno, "sha": tok,
                                      "rule": v["rule"], "repo": v["home"]})
+            for tok in BARE.findall(BACKTICKED.sub(" ", line)):
+                if never_a_sha(tok):
+                    continue
+                v = bare_cache.get(tok)
+                if v is None:
+                    home = next((r for r in repos if resolve_in(r, tok)), None)
+                    if home is None:
+                        v = {"rule": None, "home": None, "unresolved": True}
+                    else:
+                        ok = reachable_from(home, tok, branch)
+                        v = {"rule": None if ok else "pin-unreachable",
+                             "home": home.name}
+                    bare_cache[tok] = v
+                if v.get("unresolved"):
+                    bare_unresolved += 1
+                    continue
+                considered += 1
+                bare_checked += 1
+                if v["rule"]:
+                    findings.append({"file": rel, "line": lineno, "sha": tok,
+                                     "rule": v["rule"], "repo": v["home"],
+                                     "bare": True})
 
     return (VIOLATIONS if findings else CLEAN), {
         "root": str(root), "branch": branch,
         "repos_searched": [r.name for r in repos],
         "docs_declared": len(decl), "docs_scanned": scanned,
         "tokens_considered": considered, "noise_dropped": noise_dropped,
+        "bare_unresolved": bare_unresolved, "bare_checked": bare_checked,
         "findings": findings,
     }
 
@@ -443,6 +477,11 @@ def report(res: dict, gate: bool) -> None:
               "fail the composition heuristic. Mostly seeds and round numbers; "
               "a real short SHA citing an UNCONFIGURED repo lands here about 1 "
               "time in 26. Add the repo rather than loosen the filter." % nd)
+    nb = sum(1 for x in f if x.get("bare"))
+    print("bare (unbackticked) hex runs: %d resolved to a commit and were "
+          "checked (%d unreachable); %d resolved in no repo searched and are "
+          "not reported." % (res.get("bare_checked", 0), nb,
+                             res.get("bare_unresolved", 0)))
     print("repos searched for cross-repo citations: %s"
           % ", ".join(res["repos_searched"]))
     if f and not gate:

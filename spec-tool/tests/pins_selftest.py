@@ -336,6 +336,36 @@ with tempfile.TemporaryDirectory() as tmp:
     ok("a name in NEITHER place is still could-not-look",
        pins.published_ref(Path(home), "nowhere-at-all") is None,
        pins.published_ref(Path(home), "nowhere-at-all"))
+    print("\nbare citations — a SHA written without backticks")
+    # Planted 2026-11-10 in a published proposal: `commit <40 hex>` and
+    # `fixed in <7 hex>`, no backticks. Neither `pins` nor `standards` saw
+    # either. A bare hex run carries no citation shape, so it is reported only
+    # when it RESOLVES — resolution is the evidence its shape does not give.
+    full = subprocess.run(["git", "-C", str(sib), "rev-parse", sib_dev],
+                          capture_output=True, text=True).stdout.strip()
+    seed = "1a2b3c4d5e"   # hex-shaped, resolves nowhere
+    content = "ab12" * 16  # a 64-hex content hash
+    doc = ("# D\n\nThe ruling landed at commit %s.\n\nIt was fixed in %s.\n\n"
+           "The seed is %s and the digest is %s.\n\nSee `%s`.\n"
+           % (full, sib_dev, seed, content, sib_dev))
+    commit(home, "cite bare", **{"D.md": doc})
+    code, res = run(home, [sib])
+    by_line = {f["line"]: f for f in res.get("findings", [])}
+    ok("a bare FULL sha is caught", 3 in by_line
+       and by_line[3]["rule"] == "pin-unreachable" and by_line[3].get("bare"),
+       "got %r" % res.get("findings"))
+    ok("a bare SHORT sha in prose is caught", 5 in by_line
+       and by_line[5]["rule"] == "pin-unreachable" and by_line[5].get("bare"),
+       "got %r" % res.get("findings"))
+    ok("a bare hex run that resolves nowhere is not a finding", 7 not in by_line,
+       "got %r" % by_line.get(7))
+    ok("the backticked citation is still reported, once, not as bare",
+       9 in by_line and not by_line[9].get("bare")
+       and sum(1 for f in res["findings"] if f["line"] == 9) == 1,
+       "got %r" % res.get("findings"))
+    ok("bare unresolved runs are COUNTED, never silently dropped",
+       res.get("bare_unresolved", 0) >= 1, "got %r" % res.get("bare_unresolved"))
+
     bare = tmp / "bare"
     bare.mkdir()
     code, res = run(bare)
