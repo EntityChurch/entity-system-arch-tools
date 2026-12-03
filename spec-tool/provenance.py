@@ -38,26 +38,31 @@ rephrased*, which is the distinction L1 is about. **Residue, stated:** a rewrite
 that swaps one MUST for a different MUST nets to zero and is invisible here.
 
 and the commit must then **name a proposal that exists** under
-`docs/proposals/{active,implemented,banked,declined,superseded}/`, or **declare a
-carve-out** in a trailer.
+`docs/proposals/{active,implemented,banked,declined,superseded}/`.
 
-**The carve-outs are declared and greppable, never inferred.** Two are
-legitimate and both are arch's own standing rules:
+**The proposal must be one that can authorize the edit** — in `active/` or
+`implemented/`, never `banked/`, `declined/` or `superseded/`. No trailer
+exempts a version move, of any size `[operator, 2026-11-21]`.
 
-    Spec-Change: hygiene          wording-only; no normative change
-    Spec-Change: cohort-finding   an impl finding fixed in place, no rev bump
+**And a third trigger: any other change to a spec's text** — a new spec, a
+removed one, a moved tier — because the rule is about touching the specs, not
+about the two signals above.
 
-**An exemption nobody can audit is not an exemption** — the trailer puts the
-claim in the record where a reviewer can disagree with it. Without the
-cohort-finding trailer, trigger 2 would fire on every in-place fix, which is the
-shape that gets a gate switched off in a week.
+**One trailer remains, and it is a checked claim:**
 
-**Severity is `warn` by default, on purpose.** Flipping this to `error`
-retroactively fails against a 34-commit backlog on contact. Land it at warn, let
-the reconstruction ledger burn the backlog down, then promote — the same ratchet
-that worked for the five `standards` rules.
+    Spec-Change: hygiene          wording-only; no rule, no version moves
 
-Stdlib-only Python 3.11+. Exit **0** clean (or warn-only), **1** violations at
+A `hygiene` commit that moves a rule or a version is an error. **The
+`cohort-finding` trailer is retired**: it let a fold rest on a routing packet,
+and a routing packet is where a finding arrives, never what authorizes a fold.
+
+**Every rule here is `error`.** It ran at `warn` from 2026-08-15 to 2026-11-21
+waiting for a backlog to burn down; it did not, and 119 version moves in 56
+commits named no proposal over that window. History is not re-gated — run it
+`--since` a ref after the promotion — and the backlog is a record to
+reconstruct, not a reason to stay at warn.
+
+Stdlib-only Python 3.11+. Exit **0** clean, **1** violations at
 error severity, **2** could-not-look — no git dir, unresolvable base ref, a
 shallow clone. **A gate that cannot see must never read as a pass**; this repo
 learned that the expensive way (`7fd538f`).
@@ -89,6 +94,11 @@ NORMATIVE_RE = re.compile(r"\b(MUST NOT|MUST|SHALL NOT|SHALL)\b|\[MUST\]")
 # `**Version**: 1.5` in the header region.
 VERSION_RE = re.compile(r"^\*\*Version\*\*\s*:\s*(.*)$")
 
+# The `version X -> Y` trigger string this module builds for itself, read back
+# so the MAJOR-bump question can be asked without a second pair of git calls.
+VERSION_TRIGGER_RE = re.compile(r"^version (\S+) -> (\S+)$")
+
+
 # A proposal named anywhere in the commit message. The corpus names them bare
 # (`PROPOSAL-SYSTEM-DEVICE`) as often as by path, so match the stem.
 # A stem may carry a dotted version (`PROPOSAL-POST-0.8.3.25-A-...`): a dot
@@ -114,8 +124,6 @@ def proposal_names(msg: str) -> List[str]:
 
 TRAILER_RE = re.compile(r"^Spec-Change:\s*(\S+)\s*$", re.MULTILINE)
 
-# A routing packet cited by stem: the home of a cohort finding's rationale.
-ROUTING_NAME_RE = re.compile(r"\bROUTING-\d{4}-\d{2}-\d{2}-[a-z]\b")
 
 # Any normative keyword, SHOULD and MAY included, for the line-level hygiene
 # report. Trigger 2 deliberately counts MUST/SHALL only; a hygiene commit claims
@@ -166,6 +174,21 @@ def version_of(text: str) -> Optional[str]:
     return None
 
 
+# A proposal in one of these directories can authorize a version move; one that
+# is banked, declined or superseded cannot. Founding case `6cc6a97`: the ruling a
+# fold rested on sat in a BANKED proposal, on no live track.
+FOLDABLE_STATES = ("active", "implemented")
+
+
+class ProposalSet(set):
+    """Every proposal stem on disk, plus `foldable`: the stems whose state
+    directory can authorize a version move."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.foldable: set = set()
+
+
 def proposal_stems(roots: List[Path]) -> set:
     """Every proposal that exists on disk, by stem, across every searched root.
     State is the directory (`INDEX.md` §0), so existence is a listing rather
@@ -179,7 +202,7 @@ def proposal_stems(roots: List[Path]) -> set:
     their proposal and all four were reported `normative-edit-without-proposal`.
     That is could-not-look wearing a verdict's clothes, the same defect
     `address` had before `--namespace-root`."""
-    out = set()
+    out = ProposalSet()
     seen = set()
     for root in roots:
         try:
@@ -192,7 +215,10 @@ def proposal_stems(roots: List[Path]) -> set:
         for d in _PROPOSAL_DIRS:
             base = root / d
             if base.is_dir():
-                out.update(p.stem for p in base.rglob("PROPOSAL-*.md"))
+                for p in base.rglob("PROPOSAL-*.md"):
+                    out.add(p.stem)
+                    if p.relative_to(base).parts[0] in FOLDABLE_STATES:
+                        out.foldable.add(p.stem)
     return out
 
 
@@ -215,16 +241,36 @@ def triggers(root: Path, sha: str, path: str) -> List[str]:
     new_n = len(NORMATIVE_RE.findall(new))
     if old_n != new_n:
         why.append("normative tokens %d -> %d" % (old_n, new_n))
+    # Any other change to the text — a new spec, a removed one, a moved tier,
+    # a claim reworded — is still a spec edit, and is worked from a proposal
+    # unless it is declared wording-only. Founding case `8ba3b2a`: a tier move
+    # in `SYSTEM-ARCHITECTURE` and `EXTENSION-SUBSTITUTE` moved no version and
+    # no MUST, so neither trigger above could see it.
+    if not why and old != new:
+        why.append("text changed")
     return why
 
 
 def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
+    """Every change to a `specs/**.md` names a proposal that can authorize it —
+    one in `active/` or `implemented/` `[operator, 2026-11-21: "everything goes
+    through a proposal for specs. That's always been the case"]`.
+
+    **One exception, and it is a checked claim:** `Spec-Change: hygiene`, for a
+    change that moves no version and no rule. A hygiene commit that moves
+    either is an error; one that rewrites a line carrying MUST/SHOULD/MAY is
+    reported for a reviewer. **There is no other route** — `cohort-finding`,
+    which let a fold rest on a routing packet, is retired: a packet is where a
+    finding arrives, never what authorizes a fold."""
     msg = git(root, "log", "-1", "--format=%B", sha) or ""
 
     declared = [m.group(1) for m in TRAILER_RE.finditer(msg)]
     carved = [d for d in declared if d in _CARVE_OUTS]
+    unknown = [d for d in declared if d not in _CARVE_OUTS]
     mentioned = proposal_names(msg)
-    named = [n for n in mentioned if n in stems]
+    foldable = getattr(stems, "foldable", stems)
+    authorizing = [n for n in mentioned if n in foldable]
+    unfoldable = [n for n in mentioned if n in stems and n not in foldable]
     unresolved = [n for n in mentioned if n not in stems]
 
     files = [f for f in (git(root, "show", "--format=", "--name-only", sha) or "").split()
@@ -233,116 +279,54 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
     out: List[Finding] = []
     for path in files:
         why = triggers(root, sha, path)
-        if not why:
-            # No trigger: no proposal is owed. A `hygiene` commit still claims
-            # wording-only, and a rule swapped for another nets to zero here,
-            # so the lines it rewrote are reported for a reviewer.
-            if "hygiene" in carved and not named:
-                touched = normative_lines_touched(root, sha, path)
-                if touched:
-                    out.append(Finding(
-                        "hygiene-trailer-edits-normative-line", sha,
-                        "%s: a `hygiene` commit rewrites %d line(s) carrying "
-                        "MUST/SHOULD/MAY, and no count or version moved. This may be "
-                        "wording, or one rule swapped for another. A reviewer "
-                        "confirms which" % (path, touched)))
+        if not why or authorizing:
             continue
+        bump = next((VERSION_TRIGGER_RE.match(w) for w in why
+                     if VERSION_TRIGGER_RE.match(w)), None)
         token_moved = any(w.startswith("normative tokens") for w in why)
-        # **A carve-out exempts a commit from the proposal obligation. It does
-        # not make the commit's claim about itself true** (SPECIFICATION-FORMAT
-        # §9.2). `hygiene` claims *wording-only*, so a hygiene commit that adds or
-        # removes a requirement contradicts its own trailer. Measured 2026-11-14
-        # (arch AUDIT-11-14-c §2): of five sampled hygiene commits, four moved a
-        # rule; one said "No rule moves" while adding two conformance rows. This
-        # check existed nowhere: the trailer was read as `continue`.
-        if "hygiene" in carved and not named:
-            if token_moved:
-                out.append(Finding(
-                    "hygiene-trailer-on-normative-change", sha,
-                    "%s (%s) declares `Spec-Change: hygiene` (wording-only), and a "
-                    "requirement was added or removed. Name the proposal, or use "
-                    "`cohort-finding` and name the finding" % (path, "; ".join(why))))
-                continue
+
+        if "hygiene" in carved and not bump and not token_moved:
             touched = normative_lines_touched(root, sha, path)
             if touched:
                 out.append(Finding(
                     "hygiene-trailer-edits-normative-line", sha,
                     "%s: a `hygiene` commit rewrites %d line(s) carrying MUST/SHOULD/MAY. "
-                    "The count did not move, so this may be wording, or a rule swapped "
+                    "No count or version moved, so this may be wording, or a rule swapped "
                     "for another. A reviewer confirms which" % (path, touched)))
             continue
-        # `cohort-finding` legitimately changes a rule without a proposal, so its
-        # rationale must live somewhere else: the finding that caused it. A
-        # cohort-finding commit that cites no routing packet has nowhere for the
-        # rationale to go, which is the failure L1 exists to stop.
-        if "cohort-finding" in carved and not named:
-            if token_moved and not ROUTING_NAME_RE.search(msg):
-                out.append(Finding(
-                    "cohort-finding-names-no-finding", sha,
-                    "%s (%s) declares `Spec-Change: cohort-finding` and cites no "
-                    "ROUTING-* packet. Name the finding the change answers"
-                    % (path, "; ".join(why))))
-            continue
-        if named or carved:
-            continue
 
-        # L1 governs NORMATIVE spec edits. `specs/` also holds informative
-        # architecture references, navigation docs and the two rulebooks — the
-        # `[classes]` map says which is which, and this gate triggered on the
-        # PATH PREFIX alone, so an arch-doc revision was reported in the same
-        # words as a wire-rule change: "the rationale has nowhere to go but the
-        # spec text". For an arch-doc that is exactly backwards — an
-        # architectural document is *where rationale legitimately lives*
-        # (SPECIFICATION-FORMAT §11.3 row 2).
-        #
-        # The teeth stay where the harm is. Class only downgrades the
-        # VERSION-BUMP trigger. If the file's normative-token count moved, a
-        # requirement was added or removed and that is the normative finding
-        # whatever the document calls itself — so MUSTs cannot be parked in an
-        # arch-doc to dodge L1.
-        doc_class = _CFG.doc_class(Path(path).stem)
-        if doc_class != "canonical-spec" and not token_moved:
-            out.append(Finding(
-                "informative-doc-revision", sha,
-                "%s (%s) is class `%s`, not a normative spec — reported, not held "
-                "to L1. Its normative-token count did not move."
-                % (path, "; ".join(why), doc_class)))
-            continue
-        # An undeclared trailer value is reported distinctly: it is a claimed
-        # exemption the gate does not recognise, which is a different fact from
-        # no exemption at all.
-        if declared:
-            out.append(Finding(
-                "spec-change-trailer-unknown", sha,
-                "%s (%s) declares `Spec-Change: %s`, which is not a configured "
-                "carve-out %s" % (path, "; ".join(why), declared[0], _CARVE_OUTS)))
-            continue
-        # A message that NAMES a proposal the gate could not find is ambiguous
-        # between a FABRICATED citation and one filed in a repo nobody told the
-        # gate about — and it cannot tell them apart without operator input.
-        # **It stays the same finding at the same severity**, because the safe
-        # default is the accusing one: an earlier draft of this split demoted
-        # the unresolved case to `info` and thereby made an invented proposal
-        # name an escape hatch, which this file's own
-        # "named but absent from disk does NOT satisfy" case caught. What
-        # changes is the TEXT — it names the unresolved stem and the remedy, so
-        # the could-not-look reading is in front of the reader who can act on
-        # it. Measured 2026-09-06: all four `entity-core-protocol` 0.8.2.x folds
-        # cited their proposal correctly and read as uncited, because those
-        # proposals are filed in `entity-system-architecture`.
-        if unresolved:
-            out.append(Finding(
-                "normative-edit-without-proposal", sha,
-                "%s (%s) names `%s`, which is in none of the searched proposal "
-                "roots (%d proposal(s) found). Either the citation is wrong, or "
-                "this corpus's proposals are filed in another repo — pass "
-                "--proposal-root <repo> before reading this as a missing "
-                "proposal" % (path, "; ".join(why), unresolved[0], len(stems))))
-            continue
-        out.append(Finding(
-            "normative-edit-without-proposal", sha,
-            "%s (%s) names no proposal and declares no carve-out — the rationale "
-            "has nowhere to go but the spec text" % (path, "; ".join(why))))
+        # Why the commit does not authorize this edit, in the order a reader
+        # can act on: a proposal that cannot authorize, one the gate could not
+        # find (a sibling root not passed is could-not-look, so it says so),
+        # or nothing named at all.
+        if unfoldable:
+            detail = ("names %s, which is not active or implemented — a banked, declined "
+                      "or superseded proposal cannot authorize a spec edit"
+                      % ", ".join(unfoldable))
+        elif unresolved:
+            detail = ("names %s, which is in none of the searched proposal roots (%d "
+                      "proposal(s) found) — the citation is wrong, or it is filed in "
+                      "another repo: pass --proposal-root <repo> before reading this as "
+                      "missing" % (unresolved[0], len(stems)))
+        else:
+            detail = "names no proposal"
+        if unknown:
+            detail += "; `Spec-Change: %s` is not a recognised trailer %s" % (
+                unknown[0], _CARVE_OUTS)
+
+        if bump:
+            rule = "version-moved-without-proposal"
+        elif "hygiene" in carved:
+            rule = "hygiene-trailer-on-normative-change"
+            detail += "; `hygiene` claims wording-only and a requirement was added or removed"
+        elif unknown:
+            rule = "spec-change-trailer-unknown"
+        elif token_moved:
+            rule = "normative-edit-without-proposal"
+        else:
+            rule = "spec-edit-without-proposal"
+        out.append(Finding(rule, sha, "%s (%s) — the commit %s. Every spec edit is "
+                           "worked from a proposal" % (path, "; ".join(why), detail)))
     return out
 
 
@@ -432,9 +416,6 @@ def run_check(root: Path, since: str, as_json: bool,
     print("\nscanned %d commit(s) since %s, %d proposal(s) on disk — %d error(s), %d warning(s)."
           % (len(shas), since, len(stems), n_error, n_warn))
     print("proposal roots searched: %s" % ", ".join(str(r) for r in roots))
-    if n_warn and not n_error:
-        print("warn-only: L1 is ratcheting. Promote to error in "
-              "[analyzer.provenance.rules] once the reconstruction ledger burns down.")
     return 1 if n_error else 0
 
 

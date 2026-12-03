@@ -68,10 +68,16 @@ with tempfile.TemporaryDirectory() as tmp:
     pdir = root / "docs" / "proposals" / "active" / "extensions"
     pdir.mkdir(parents=True)
     (pdir / "PROPOSAL-FIXTURE-THING.md").write_text("# p", encoding="utf-8")
+    bdir = root / "docs" / "proposals" / "banked" / "extensions"
+    bdir.mkdir(parents=True)
+    (bdir / "PROPOSAL-FIXTURE-BANKED.md").write_text("# p", encoding="utf-8")
 
     base = commit(root, "1.0", "A peer SHOULD do the thing.", "init")
     stems = provenance.proposal_stems([root])
     ok("proposal existence is a directory listing", "PROPOSAL-FIXTURE-THING" in stems)
+    ok("an active proposal is foldable", "PROPOSAL-FIXTURE-THING" in stems.foldable)
+    ok("a banked proposal exists but is not foldable",
+       "PROPOSAL-FIXTURE-BANKED" in stems and "PROPOSAL-FIXTURE-BANKED" not in stems.foldable)
 
     def case(name, version, body, msg, want_rule, want):
         sha = commit(root, version, body, msg)
@@ -80,6 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ok(name, len(got) == want, "want %d got %d" % (want, len(got)))
 
     R = "normative-edit-without-proposal"
+    V = "version-moved-without-proposal"
 
     def musts(n):
         """A body carrying exactly `n` normative tokens. Every satisfaction
@@ -92,9 +99,17 @@ with tempfile.TemporaryDirectory() as tmp:
     # 2026-08-15 were exactly this: MUSTs added, version deliberately unchanged.
     case("no bump but MUSTs added still fires", "1.0", musts(1),
          "spec: add a rule", R, 1)
-    case("version bump alone fires", "1.1", musts(1), "spec: bump", R, 1)
-    case("a reworded MUST is not a new MUST — neither trigger fires", "1.1",
+    case("version bump alone fires", "1.1", musts(1), "spec: bump", V, 1)
+    case("a reworded MUST is not a new MUST — the rule trigger does not fire", "1.1",
          musts(1) + " Clarified.", "spec: reword", R, 0)
+    # Founding case `8ba3b2a`: a tier moved, no version and no MUST did.
+    S = "spec-edit-without-proposal"
+    case("...but it is still a spec edit, and with no proposal it fires", "1.1",
+         musts(1) + " Clarified again.", "spec: reword", S, 1)
+    case("a text edit naming a proposal is clean", "1.1",
+         musts(1) + " Clarified a third time.", "spec: reword per PROPOSAL-FIXTURE-THING", S, 0)
+    case("a text edit declared hygiene is clean", "1.1",
+         musts(1) + " Clarified a fourth time.", "spec: tidy\n\nSpec-Change: hygiene", S, 0)
     case("REMOVING a requirement fires too", "1.1", musts(0),
          "spec: drop the rule", R, 1)
 
@@ -108,11 +123,18 @@ with tempfile.TemporaryDirectory() as tmp:
     print("satisfaction")
     case("naming an existing proposal satisfies it", "1.1", musts(3),
          "spec: land it\n\nPer PROPOSAL-FIXTURE-THING.", R, 0)
-    case("the hygiene carve-out satisfies the proposal rule", "1.1", musts(4),
-         "spec: tidy\n\nSpec-Change: hygiene", R, 0)
-    case("the cohort-finding carve-out satisfies it", "1.1", musts(5),
-         "spec: fix in place\n\nSpec-Change: cohort-finding\n\n"
-         "Per ROUTING-2026-11-16-b-entity-system-architecture-x.", R, 0)
+    # A routing packet is where a finding arrives, never what authorizes a
+    # fold [operator, 2026-11-21]: cohort-finding no longer licenses a rule move.
+    U = "spec-change-trailer-unknown"
+    case("cohort-finding is retired: a rule move under it fires, packet or not", "1.1",
+         musts(5), "spec: fix in place\n\nSpec-Change: cohort-finding\n\n"
+         "Per ROUTING-2026-11-16-b-entity-system-architecture-x.", U, 1)
+    case("...and so does a text-only edit under it", "1.1",
+         musts(5) + " Fixed wording.",
+         "spec: fix in place\n\nSpec-Change: cohort-finding", U, 1)
+    case("...but naming a proposal under it is clean", "1.1",
+         musts(5) + " Fixed wording again.",
+         "spec: fix per PROPOSAL-FIXTURE-THING\n\nSpec-Change: cohort-finding", U, 0)
 
     # G-2 (arch AUDIT-11-14-c): a carve-out exempts a commit from the proposal
     # rule and from nothing else. The case above asserted only that, and the
@@ -136,16 +158,37 @@ with tempfile.TemporaryDirectory() as tmp:
     case("hygiene that names a proposal is judged as a proposal fold", "1.1",
          musts(5), "spec: land\n\nPer PROPOSAL-FIXTURE-THING.\n\nSpec-Change: hygiene",
          H, 0)
-    C = "cohort-finding-names-no-finding"
-    case("cohort-finding moving a rule with no packet cited is reported", "1.1",
-         musts(6), "spec: fix in place\n\nSpec-Change: cohort-finding", C, 1)
-    case("cohort-finding citing its packet is clean", "1.1", musts(7),
-         "spec: fix\n\nSpec-Change: cohort-finding\n\n"
-         "ROUTING-2026-11-16-b-entity-system-architecture-x", C, 0)
+
+    # ⛔ The founding case: arch `6cc6a97` renamed a REQUIRED field at
+    # `EXTENSION-NETWORK` 1.19 -> 2.0 under `cohort-finding`, citing a packet and
+    # no proposal, against a BANKED ruling that said delete rather than rename.
+    # Widened the same day from major-only to any version [operator]: the
+    # minor-bump cases below were this file's NEGATIVE controls, and are now
+    # the positive ones.
+    print("ANY version move names a foldable proposal")
+    case("major bump under cohort-finding fires", "2.0",
+         musts(5), "spec: fold the rename\n\nSpec-Change: cohort-finding\n\n"
+         "ROUTING-2026-11-21-x-entity-core-go-y", V, 1)
+    case("MINOR bump under cohort-finding fires", "2.1", musts(5),
+         "spec: fix in place\n\nSpec-Change: cohort-finding", V, 1)
+    case("MINOR bump under hygiene fires", "2.2", musts(5),
+         "spec: tidy\n\nSpec-Change: hygiene", V, 1)
+    case("2.9 -> 2.10 with no trailer and no proposal fires", "2.10", musts(5),
+         "spec: bump", V, 1)
+    case("a bump naming an ACTIVE proposal is clean", "2.11", musts(5),
+         "spec: land it\n\nPer PROPOSAL-FIXTURE-THING.", V, 0)
+    case("...and naming it under a trailer is clean too", "2.12", musts(5),
+         "spec: land it\n\nPer PROPOSAL-FIXTURE-THING.\n\nSpec-Change: hygiene", V, 0)
+    case("a bump naming only a BANKED proposal fires", "2.13", musts(5),
+         "spec: fold\n\nPer PROPOSAL-FIXTURE-BANKED.", V, 1)
+    case("a version move is reported once, not also as uncited", "2.14",
+         musts(6), "spec: fold", R, 0)
 
     print("the exemption must be real")
     case("a proposal named but absent from disk does NOT satisfy", "1.1",
-         musts(6), "spec: land\n\nPer PROPOSAL-NO-SUCH-THING.", R, 1)
+         musts(6), "spec: land\n\nPer PROPOSAL-NO-SUCH-THING.", V, 1)
+    case("...nor for a rule move with no version move", "1.1",
+         musts(12), "spec: land\n\nPer PROPOSAL-NO-SUCH-THING.", R, 1)
     case("an unrecognised trailer is its own finding, not a pass", "1.1",
          musts(7), "spec: land\n\nSpec-Change: because-i-said-so",
          "spec-change-trailer-unknown", 1)
@@ -162,7 +205,6 @@ with tempfile.TemporaryDirectory() as tmp:
     # The teeth stay where the harm is: class downgrades the VERSION-BUMP
     # trigger only. The anti-dodge cases are why this is not a blanket
     # exemption — MUSTs cannot be parked in an arch-doc to escape L1.
-    I = "informative-doc-revision"
 
     def arch_commit(version, body, msg):
         (root / "specs" / "ARCHITECTURE-FIXTURE.md").write_text(
@@ -183,16 +225,14 @@ with tempfile.TemporaryDirectory() as tmp:
        provenance._CFG.doc_class("ARCHITECTURE-FIXTURE"))
 
     arch_commit("1.0", musts(2), "arch: seed the fixture")
-    arch_case("an arch-doc version bump is NOT the normative finding",
-              "1.1", musts(2), "arch: revise", R, 0)
-    arch_case("...it is reported as its own class, not swallowed",
-              "1.2", musts(2), "arch: revise again", I, 1)
-    arch_case("ANTI-DODGE: adding a MUST to an arch-doc still fires L1",
+    # The arch-doc downgrade is gone: every document under specs/ is a spec,
+    # and its version moves through a proposal like any other.
+    arch_case("an arch-doc version bump fires", "1.1", musts(2), "arch: revise", V, 1)
+    arch_case("...and naming a proposal satisfies it", "1.2", musts(2),
+              "arch: revise per PROPOSAL-FIXTURE-THING", V, 0)
+    arch_case("adding a MUST to an arch-doc still fires L1",
               "1.2", musts(3), "arch: sneak a rule in", R, 1)
-    arch_case("...and that is NOT downgraded to the informative finding",
-              "1.2", musts(4), "arch: sneak another", I, 0)
-    case("a canonical spec is unaffected — its version bump still fires",
-         "2.0", musts(8), "spec: bump", R, 1)
+    case("a canonical spec version bump fires", "2.15", musts(8), "spec: bump", V, 1)
 
     print("scope")
     (root / "docs" / "note.md").write_text("A peer MUST do the thing.\n", encoding="utf-8")
@@ -224,7 +264,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # severity — demoting it would make a fabricated name an escape hatch —
     # and what changes is that the text carries the unresolved stem and the
     # remedy, so the could-not-look reading reaches the reader who can act.
-    got_r = [f for f in provenance.analyze_commit(root, sha_sib, stems) if f.rule == R]
+    got_r = [f for f in provenance.analyze_commit(root, sha_sib, stems) if f.rule == V]
     ok("an unresolved citation still fires — no severity hole", len(got_r) == 1,
        "got %d" % len(got_r))
     ok("...and the finding names the unresolved proposal",
@@ -262,7 +302,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sha_fake = commit(root, "3.2", musts(11),
                       "spec: fold PROPOSAL-INVENTED-\nAND-WRAPPED")
     ok("...while a wrapped INVENTED name still fires",
-       len([f for f in provenance.analyze_commit(root, sha_fake, stems_wrap) if f.rule == R]) == 1)
+       len([f for f in provenance.analyze_commit(root, sha_fake, stems_wrap) if f.rule == V]) == 1)
     ok("an ordinary line ending in a hyphen is not glued to the next",
        provenance.proposal_names("see PROPOSAL-X and a-\nB") == ["PROPOSAL-X"])
 
@@ -270,7 +310,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # roots are searched. Without this, widening resolution could silently
     # disarm the gate it was meant to un-blind.
     case("ANTI-DODGE: naming no proposal at all still fires L1",
-         "3.1", musts(10), "spec: no citation here", R, 1)
+         "3.1", musts(10), "spec: no citation here", V, 1)
 
     print("could-not-look")
     rc = provenance.run_check(root, "no-such-ref", as_json=False)

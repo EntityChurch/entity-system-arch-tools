@@ -201,5 +201,59 @@ with tempfile.TemporaryDirectory() as tmp:
     ok("reader mode exits 0 even with findings",
        roster.run_check(root, False, False, False) == 0)
 
+
+# --------------------------------------------------------------------------
+# tier-claim-uncited
+#
+# The shipped defect: EXTENSION-SUBSTITUTE's header read "Operational — Tier 1
+# (CDN release v1 critical path)" — the classification's words for a build
+# priority, citing no authority — while EXTENSION-ROUTE beside it read
+# "Tier 2b … per SYSTEM-ARCHITECTURE.md §13.1" and was right. §13.1's own table
+# then recorded the disagreement as an ambiguity and carried it three months.
+# --------------------------------------------------------------------------
+print("\ntier-claim-uncited")
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "specs" / "extensions").mkdir(parents=True)
+
+    def put_tier(stem, tier_line):
+        (root / "specs" / "extensions" / ("%s.md" % stem)).write_text(
+            "# X\n\n**Version**: 1.0\n**Tier:** %s\n\n## Body\n" % tier_line,
+            encoding="utf-8")
+
+    put_tier("EXTENSION-SUBSTITUTE",
+             "Operational — Tier 1 (CDN release v1 critical path).")
+    put_tier("EXTENSION-ROUTE",
+             "Operational — Tier 2b (network), per `SYSTEM-ARCHITECTURE.md` §13.1.")
+    # A header with no tier token is not a claim, and must stay quiet.
+    put_tier("EXTENSION-TREE", "Core substrate; see the architecture document.")
+
+    claims = roster.tier_claims(root)
+    ok("a header stating no `Tier N` is not a claim", len(claims) == 2,
+       "got %d" % len(claims))
+
+    uncited = sorted(s for s, _p, _t, line in claims
+                     if not roster.TIER_AUTHORITY_RE.search(line))
+    ok("THE SHIPPED DEFECT: an uncited `Tier 1` is a finding",
+       uncited == ["EXTENSION-SUBSTITUTE"], "got %r" % uncited)
+
+    cited = sorted(s for s, _p, _t, line in claims
+                   if roster.TIER_AUTHORITY_RE.search(line))
+    ok("a tier citing §13.1 is quiet", cited == ["EXTENSION-ROUTE"],
+       "got %r" % cited)
+
+    # The sub-letter is part of the token, and a hyphenated `Tier-2b` counts.
+    put_tier("EXTENSION-RELAY", "Operational — Tier-2b, no authority named.")
+    toks = {s: t for s, _p, t, _l in roster.tier_claims(root)}
+    ok("a hyphenated tier with a sub-letter is read whole",
+       toks.get("EXTENSION-RELAY") == "2b",
+       "got %r" % toks.get("EXTENSION-RELAY"))
+
+    (root / "ROADMAP-EXTENSIONS.md").write_text(
+        "| S | V | N |\n|---|---|---|\n| `EXTENSION-TREE` | 1.0 | x |\n",
+        encoding="utf-8")
+    ok("an uncited tier gates (exit 1) with every version in agreement",
+       roster.run_check(root, True, False, False) == 1)
+
 print("\n%d check(s) failed" % len(FAILURES) if FAILURES else "\nall checks passed")
 sys.exit(1 if FAILURES else 0)

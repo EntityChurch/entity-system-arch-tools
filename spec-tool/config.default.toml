@@ -141,6 +141,29 @@ exclude_files = ["SPECIFICATION-FORMAT.md", "STYLE-NAMING-CONVENTIONS.md", "BACK
 # gate names prints exactly like a clean one. Read only where the corpus has one.
 extra_roots = ["glossary"]
 
+[scope.coherence-surface]   # spec-coherence's view: specs AND guides
+# `specs/` plus `guides/`, for the same reason `naming-surface` is wider than
+# `specs/`: the published surface this repo promises is **both** directories,
+# and every rule in `coherence` is about a statement a reader outside the
+# ecosystem acts on. A guide may be binding, so a guide's pseudocode assigning
+# a field from an undefined helper is rule 1's defect verbatim, and a fold
+# stamp in a guide is rule 4's.
+#
+# Split from `core-specs-strict` rather than widening it: that scope is also
+# `standards`' view, and pulling 37 guides into the structural gate is a
+# different decision from pulling them into this one. Measured at introduction:
+# widening cost 37 more documents scanned and found **one** more real finding
+# (`GUIDE-REFERENCE-DEPLOYMENT` carried a fold date), with zero new rule-1 or
+# rule-2 findings — so the guides had been outside this gate for its whole life
+# while the agent file said *`specs` AND `guides`, always*, and a root no gate
+# names prints exactly like a clean one.
+root = "specs"
+extra_roots = ["guides", "glossary"]
+exclude_dirs = ["deprecated", "archived", "archive", "test-vectors", "reviews",
+                "explorations", "proposals", "__pycache__", ".git", "node_modules"]
+# The rulebooks quote their own counter-examples; never lint them.
+exclude_files = ["SPECIFICATION-FORMAT.md", "STYLE-NAMING-CONVENTIONS.md", "BACKLOG.md"]
+
 [scope.published-narrative]  # the OTHER published surface: docs that publish
 # `spec standards --scope published-narrative`. The five narrative rules only
 # (see NARRATIVE_RULES in standards.py); the structural rules are meaningless
@@ -278,9 +301,10 @@ hash-width-pin           = "error"
 # a standards rule: "was there a proposal for this edit?" is unanswerable from
 # the file alone.
 #
-# Severity is `warn` on purpose. Flipping to error retroactively fails against
-# the 34-commit backlog on contact and is off within a day; ratchet it once the
-# reconstruction ledger burns down. Same play as the five standards rules.
+# Every rule is `error` from 2026-11-21 [operator: every spec change, any version,
+# is worked from a proposal]. It sat at `warn` for three months waiting on a
+# burn-down that never happened. Run it `--since` a ref after the promotion;
+# the pre-promotion backlog is a reconstruction record, not a severity.
 # ============================================================================
 [analyzer.provenance]
 default_since = "HEAD~1"
@@ -288,25 +312,20 @@ spec_prefix = "specs/"
 # State is the directory (INDEX.md §0), so proposal existence is a listing.
 proposal_dirs = ["docs/proposals"]
 
-# Declared, greppable exemptions. Both are arch's own standing rules, and both
-# must be CLAIMED in a commit trailer rather than inferred by the tool: an
-# exemption nobody can audit is not an exemption. Without `cohort-finding`,
-# trigger 2 fires on every in-place fix.
-#   Spec-Change: hygiene          wording-only; no normative change
-#   Spec-Change: cohort-finding   impl finding fixed in place, no rev bump
-carve_outs = ["hygiene", "cohort-finding"]
+# The one declared claim, and the gate checks it. `cohort-finding` is RETIRED
+# (2026-11-21): it let a fold rest on a routing packet. A commit carrying it now
+# reads as an unrecognised trailer.
+#   Spec-Change: hygiene          wording-only; no rule, no version moves
+carve_outs = ["hygiene"]
 
 [analyzer.provenance.rules]
-normative-edit-without-proposal = "warn"
-# An informative document under `specs/` (an ARCHITECTURE-*, a navigation doc, a
-# rulebook) whose version moved without its normative-token count moving. It is
-# reported so the change stays visible, at `info`, because L1 is about normative
-# spec edits and an arch-doc is where rationale is SUPPOSED to live. A
-# normative-token change in the same file is still the normative finding.
-informative-doc-revision        = "info"
+normative-edit-without-proposal = "error"
+# Any other change to a spec's text — no version moved, no MUST added or
+# removed — with no proposal and no `hygiene` claim. Founding case `8ba3b2a`.
+spec-edit-without-proposal      = "error"
 # A claimed exemption the gate does not recognise is a different fact from no
 # exemption at all, and is reported as its own rule rather than folded in.
-spec-change-trailer-unknown     = "warn"
+spec-change-trailer-unknown     = "error"
 # `hygiene` claims wording-only. A hygiene commit that adds or removes a
 # requirement contradicts its own trailer: error, because no reading of it is
 # legitimate (SPECIFICATION-FORMAT §9.2; arch AUDIT-11-14-c §2, G-2).
@@ -314,9 +333,11 @@ hygiene-trailer-on-normative-change = "error"
 # A hygiene commit that rewrites a normative line without moving the count: may be
 # wording, may be one rule swapped for another. Reported for a reviewer.
 hygiene-trailer-edits-normative-line = "warn"
-# `cohort-finding` changes a rule with no proposal; its rationale lives in the
-# finding, so the commit must cite the ROUTING-* packet that carries it.
-cohort-finding-names-no-finding  = "warn"
+# ANY `**Version**` move in specs/ whose commit names no active or implemented
+# proposal, whatever trailer it carries. Founding case `6cc6a97` (NETWORK 1.19 ->
+# 2.0 under `cohort-finding`, against a banked ruling); widened from major-only
+# the same day on the operator's rule.
+version-moved-without-proposal   = "error"
 # A held-debt baseline (`meta.total`) rose with no `Baseline-Seeded: <rule> <count>`
 # trailer. The baselines only lower; seeding a new rule is the one exception, and
 # it is claimed (arch AUDIT-11-14-c G-5).
@@ -752,3 +773,19 @@ roster-version-drift = "error"
 # silently stops matching and every count stays green, which is why this is its
 # own rule rather than a skip.
 roster-unknown-spec = "error"
+# A header declares `Tier N` and cites no authority. Tier copies the OPPOSITE
+# way from version: a version is a claim about one document's content, so the
+# header owns it, while a tier says where a document sits among the others,
+# which no single document can determine — so §13.1 owns it and a header is
+# restating. The founding case is the one the same filing seat reported with
+# the staleness above and which outlived it: `EXTENSION-SUBSTITUTE` declared
+# `Operational — Tier 1 (CDN release v1 critical path)`, using the
+# classification's words for a BUILD priority, while `EXTENSION-ROUTE` beside it
+# declared `Tier 2b … per SYSTEM-ARCHITECTURE.md §13.1` and was right. §13.1's
+# own table then recorded the disagreement as "the ambiguity rather than a
+# resolution of it" and carried it for three months.
+#
+# What this does NOT check, and it is the larger half: whether a cited tier
+# MATCHES §13.1's placement. That needs §13.1's sub-section structure parsed,
+# and an uncited claim was the shape that actually shipped.
+tier-claim-uncited = "error"

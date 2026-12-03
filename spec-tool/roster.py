@@ -127,6 +127,40 @@ ROW_TIER_RE = re.compile(
     r")[^|]*\|", re.I)
 
 
+# A spec's own `**Tier:**` header line, and whether it names a `Tier N`.
+# `Tier 2b`, `Tier-1`, `tier 2` all count; the sub-letter is part of the token.
+TIER_LINE_RE = re.compile(r"^\*\*Tier:?\*\*:?\s*(.+)$", re.M)
+TIER_TOKEN_RE = re.compile(r"\bTier[-\s]*([0-9][a-c]?)\b", re.I)
+# The authority a tier statement must cite. §13.1 of the architecture document
+# owns the classification; a bare section number is not enough, for the same
+# reason `coherence`'s rule 3 does not accept one.
+TIER_AUTHORITY_RE = re.compile(r"SYSTEM-ARCHITECTURE(?:\.md)?[^|]{0,40}?§\s*13\.1")
+
+
+def tier_claims(root: Path) -> List[Tuple[str, Path, str, str]]:
+    """`[(stem, path, tier-token, the line)]` for every spec header stating one.
+
+    Header region only, like `spec_versions`: a tier mentioned in a document
+    history or in prose is not the header's claim.
+    """
+    out: List[Tuple[str, Path, str, str]] = []
+    for d in _SPEC_DIRS:
+        base = root / d
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*.md")):
+            text = p.read_text(encoding="utf-8", errors="ignore")
+            head = text.split("\n## ", 1)[0]
+            m = TIER_LINE_RE.search(head)
+            if not m:
+                continue
+            line = m.group(1)
+            t = TIER_TOKEN_RE.search(line)
+            if t:
+                out.append((p.stem, p, t.group(1), line))
+    return out
+
+
 class Finding:
     __slots__ = ("rule", "line", "text")
 
@@ -211,6 +245,19 @@ def analyze(root: Path, versions: Dict[str, Tuple[str, Path]]
                     "roster-version-drift", line,
                     "`%s` roster says v%s; the spec header says v%s — the header is source "
                     "of truth, so fix the roster" % (name, declared, actual[0]))))
+
+    # Tier is the OTHER copied cell, and it copies the other way: the
+    # classification is `SYSTEM-ARCHITECTURE` §13.1's, because a tier says where
+    # a spec sits among the others and no one document can determine that. So a
+    # header stating a tier is restating, and must cite what it restates.
+    for stem, p, token, line in tier_claims(root):
+        if not TIER_AUTHORITY_RE.search(line):
+            findings.append((str(p.relative_to(root)), Finding(
+                "tier-claim-uncited", 0,
+                "`%s` declares `Tier %s` and cites no authority — §13.1 owns the "
+                "classification, so a header stating a tier restates it and says so. "
+                "(If the words mean a BUILD priority, that is the roadmap's and is "
+                "not a tier.)" % (stem, token))))
     return findings, n_rows, n_docs
 
 

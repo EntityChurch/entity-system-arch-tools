@@ -58,12 +58,67 @@ saying otherwise. The prior instance of the same shape produced **three
 different carriers in three implementations** for one 202 response, because
 `pending_hash` appeared in step-5 pseudocode and in no return type.
 
-Both rules gate (`error`): each of the four instances above became a
-cross-implementation divergence, and none is editorial.
+**unnamed-elsewhere-claim.** `EXTENSION-SIGNALING` §1.1's out-of-scope list read
+*"the browser leg — WebRTC's SDP/ICE schema over this carrier is a separate
+spec"* while **§6.5 of the same document defines that schema** and §7.3's mode
+table records it as landed. The scope section — the one written to be read
+first — told a reader the opposite of the body two sections later, it survived
+the fold that landed §6.5 and two version bumps after it, and it was found by a
+consumer who stopped at §1.1 and concluded the browser leg had no specification
+at all. `SYSTEM-DATA-EXCHANGE` §4 was the same shape pointing the other way:
+*"specified but not yet folded"*, naming no document, for five layers that no
+normative text specifies anywhere.
+
+The rule: **a line that defers a subject to another specification must name the
+document that holds it.** A deferral a reader cannot follow is indistinguishable
+from a section pointing at nothing, and — unlike every other claim in a spec —
+it is unverifiable from outside the corpus, so no implementer can report it as
+wrong. The two honest shapes both pass: name the document (`EXTENSION-NETWORK.md`
+§6.7, as the two bullets above this one in that same list do), or say plainly
+that nothing specifies it.
+
+*What it does not see.* The trigger is a measured phrase list, not an
+understanding of deferral, so it is a floor: a novel phrasing of the same claim
+passes. It also cannot tell that a named document is the **wrong** one, nor that
+a deferral names *this* document — the analyzer reads text without its filename.
+Both instances above name no document at all, which is the shape that shipped.
+
+**lifecycle-state-in-spec.** The same report turned up the neighbouring
+family. `SYSTEM-DATA-EXCHANGE`'s §4 heading was *"Open — specified, not yet
+folded"*; `EXTENSION-SIGNALING` stamped three section headings
+*`[… folded 2026-08-04]`*; `EXTENSION-NETWORK` carried *"ratified but not
+folded"* in two amendment banners. **A specification is implemented by someone
+who has never heard of this project's proposal lifecycle.** *Ratified*,
+*folded* and a fold date are internal workflow state; a reader who meets them
+in normative text reads them as a rule, and the claim outlives its truth
+because nothing re-reads a spec when the state it asserts changes. **The fix is
+removal, never a fresher stamp**, so — unlike rule 3 — no citation rescues a
+match.
+
+*What it does not see.* `fold` is also a COMPUTE primitive the corpus discusses
+27 times, and *"the escalation is still owed"* is protocol semantics in
+`EXTENSION-NETWORK` §5.4's pseudocode. Both were measured as false positives
+and the patterns were narrowed until they were quiet; the cost is that a
+lifecycle claim in a phrasing not on the list passes. Measured at introduction
+over 77 documents (`specs/` + `guides/` + the glossary): **9 findings in 3
+documents — `EXTENSION-NETWORK` 5, `EXTENSION-SIGNALING` 3,
+`GUIDE-REFERENCE-DEPLOYMENT` 1 — 0 false positives, and 0 over
+`entity-core-protocol`'s 6.** Two further sites sit in
+`STYLE-NAMING-CONVENTIONS`, which every scope excludes as a rulebook that
+quotes its own counter-examples; they are real and this gate will never see
+them. **The per-document table is given rather than the total, because a count
+inherits the shape of the search that produced it and the shape is invisible in
+the number.**
+
+All four rules gate (`error`): each of the instances above became a
+cross-implementation or cross-seat divergence, or reached an outside reader as
+a false statement about the corpus, and none is editorial.
 
 Stdlib-only Python 3.11+. Exit **0** clean, **1** violations, **2** could-not-
 look — a gate that scanned nothing has not passed.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -75,8 +130,13 @@ from typing import Dict, List, Optional, Set, Tuple
 import config as _config
 
 _CFG = _config.load()
-_SCOPE = _CFG.scope("core-specs-strict")
+_SCOPE = _CFG.scope("coherence-surface")
 DEFAULT_ROOT = _SCOPE.root
+# `.roots()`, not `[.root]` — a scope's `extra_roots` are part of it, and this
+# module read only the main root for its whole life. The glossary was declared
+# into this gate's scope and never scanned by it; the shape is the one the
+# config comment beside that declaration warns about, one gate over.
+DEFAULT_ROOTS = _SCOPE.roots()
 EXCLUDE_DIRS = _SCOPE.exclude_dirs
 EXCLUDE_FILES = _SCOPE.exclude_files
 
@@ -88,6 +148,14 @@ RULES = {
     "enum-value-not-declared": (
         "error",
         "a value is emitted for a field whose declared enumeration omits it",
+    ),
+    "unnamed-elsewhere-claim": (
+        "error",
+        "a subject is deferred to another specification that is never named",
+    ),
+    "lifecycle-state-in-spec": (
+        "error",
+        "proposal-lifecycle state (ratified / folded / a fold date) inside normative text",
     ),
 }
 
@@ -129,6 +197,86 @@ ENUM_FIELD_DENYLIST = {
     "kind", "value", "key", "field", "resource", "reason", "message", "code",
     "format", "encoding", "scheme", "host", "url", "prefix", "suffix",
 }
+
+
+# ---- rule 3: unnamed-elsewhere-claim ----------------------------------------
+# The measured phrasings of "this subject belongs to some other specification".
+# Each one shipped in the corpus; the list is a floor, not a definition (see the
+# module docstring). `not yet folded` is here because it is the same claim in
+# lifecycle vocabulary — it asserts text exists that a reader cannot reach.
+ELSEWHERE_RE = re.compile(
+    r"(?:is|are)\s+a\s+separate\s+spec(?:ification)?"
+    r"|specified\s+elsewhere"
+    r"|specified\s+in\s+(?:another|a\s+different)\s+(?:spec(?:ification)?|document)"
+    r"|lives?\s+in\s+(?:another|a\s+different)\s+spec(?:ification)?",
+    re.IGNORECASE,
+)
+# A document reference that makes the deferral followable: a spec filename, or
+# one of the corpus's document-name prefixes. `§6.7` alone is not enough — a
+# bare section number with no document is exactly the unfollowable form.
+DOCREF_RE = re.compile(
+    r"[A-Z][A-Z0-9-]+\.md"
+    r"|\bENTITY-CORE-PROTOCOL\b"
+    r"|\b(?:EXTENSION|SYSTEM|APP-CONVENTION|GUIDE|SDK|DOMAIN|STYLE)-[A-Z][A-Z0-9-]*"
+)
+
+
+# ---- rule 4: lifecycle-state-in-spec ----------------------------------------
+# A specification is implemented by someone who has never heard of this
+# project's proposal lifecycle. "ratified", "folded" and a fold date are
+# internal workflow state, and a reader who meets them in normative text reads
+# them as a rule — one that outlives its truth, because nothing re-reads a
+# spec when the state it asserts changes. The fix is always REMOVAL, so no
+# document reference rescues a match here.
+#
+# Each phrase is anchored to the lifecycle sense. `fold` is also a COMPUTE
+# primitive the corpus discusses 27 times ("a value folded into the
+# accumulator"), and "still owed" is protocol semantics in EXTENSION-NETWORK
+# §5.4's pseudocode ("the escalation is still owed") — both measured as false
+# positives before these patterns were narrowed, and both must stay quiet.
+LIFECYCLE_RE = re.compile(
+    r"ratified\s*(?:\+|but\s+not|,\s*not|and)\s*folded"
+    r"|not\s+yet\s+folded(?!\s+(?:into|away))"
+    r"|partial(?:ly)?\s+fold(?:ed)?\b"
+    r"|folded\s+(?:in\s+)?20\d\d-\d\d-\d\d"
+    r"|folded\s+in\s+the\s+v[\d.]+\s+fold",
+    re.IGNORECASE,
+)
+
+
+def check_lifecycle_state(text: str) -> List[Finding]:
+    """Proposal-lifecycle state asserted inside normative text.
+
+    Not scoped to prose: a fenced block carrying a fold stamp is the same
+    defect, and a section *heading* carrying one is the worst version — it is
+    the line a reader cites.
+    """
+    out = []
+    for i, line, in_fence in fenced_lines(text):
+        if in_fence == "fence-marker":
+            continue
+        if LIFECYCLE_RE.search(line):
+            out.append(Finding("lifecycle-state-in-spec", i, line.strip()))
+    return out
+
+
+def check_elsewhere_claims(text: str) -> List[Finding]:
+    """Deferrals to another specification that name no document.
+
+    Scoped to prose: a fenced block is pseudocode, and the claim is a prose
+    one. The whole line is the unit — a bullet that says "is a separate spec"
+    and cites the document later in the same sentence is followable and quiet.
+    """
+    out = []
+    for i, line, in_fence in fenced_lines(text):
+        if in_fence is True or in_fence == "fence-marker":
+            continue
+        if not ELSEWHERE_RE.search(line):
+            continue
+        if DOCREF_RE.search(line):
+            continue
+        out.append(Finding("unnamed-elsewhere-claim", i, line.strip()))
+    return out
 
 
 class Finding:
@@ -315,6 +463,8 @@ def check_enum_values(text: str, decls: Dict[Tuple[str, str], Set[str]]) -> List
 def analyze(text: str, defs: Set[str]) -> List[Finding]:
     findings = check_undefined_referents(text, defs)
     findings += check_enum_values(text, collect_enum_declarations(text))
+    findings += check_elsewhere_claims(text)
+    findings += check_lifecycle_state(text)
     return sorted(findings, key=lambda f: (f.line, f.rule))
 
 
@@ -378,7 +528,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="spec dir or single .md file (repeatable)")
     ap.add_argument("--json", action="store_true", help="emit JSON")
     args = ap.parse_args(argv)
-    return run_check(args.root or [DEFAULT_ROOT], args.json)
+    return run_check(args.root or DEFAULT_ROOTS, args.json)
 
 
 if __name__ == "__main__":
