@@ -284,6 +284,21 @@ def operator_quote(line: str) -> bool:
 INTERNAL_PATH_RE = re.compile(
     r"entity-(?:lab-legacy|systems|church)-meta"
     r"|\bdocs/status/"
+    # `docs/outbox/` and its archive are the routing homes `AGENTS-STANDARD.md`
+    # specifies, and that standard calls routing internal in as many words.
+    #
+    # **Added 2026-09-27, the day the architecture seat moved 257 packets out of
+    # `docs/status/` — which is the case the standard names IN ADVANCE:** *"when
+    # you move your own packets, re-run your full gate set. An exclusion keyed to
+    # `docs/status/` has just stopped covering them: a gate that fires on a
+    # packet you did not change is the gate starting to work, not the migration
+    # breaking something."* Here it is a DETECTOR rather than an exclusion and
+    # the shape is identical — a rule keyed on the old home goes quiet on the new
+    # one and prints clean while doing it. Every seat in the estate has now made
+    # this move, so this covers all of them and not just the seat that prompted
+    # it.
+    r"|\bdocs/outbox/"
+    r"|\bdocs/archive/outbox/"
     r"|\bAGENTS(?:-STANDARD)?\.md\b"
     r"|\bMETHODOLOGY\.md\b"
     r"|\bCLAUDE\.md\b"

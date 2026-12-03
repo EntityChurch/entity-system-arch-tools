@@ -46,13 +46,18 @@ def ok(name, cond, extra=""):
 _CASE = [0]
 
 
-def build(tmp: Path, ledger: str, seats: dict) -> Path:
+def build(tmp: Path, ledger: str, seats: dict, home: str = "docs/status") -> Path:
     """seats: {repo_name: {packet_filename: body}}. Returns the peers dir.
 
     **A fresh tree per case, and that is not incidental.** A first version of
     this harness reused one directory, so every scenario inherited the previous
     one's packets and eleven assertions failed for a reason that had nothing to
     do with the tool. A fixture that accumulates is testing the wrong corpus.
+
+    `home` exists because **every assertion in this file wrote into
+    `docs/status`, which is the one home the gate could see** — so the whole
+    suite was green over a scan that missed 411 live packets. A fixture that
+    only ever builds the shape the code already handles cannot fail.
     """
     _CASE[0] += 1
     peers = tmp / ("eco%d" % _CASE[0])
@@ -60,7 +65,7 @@ def build(tmp: Path, ledger: str, seats: dict) -> Path:
     us.mkdir(parents=True, exist_ok=True)
     (us / "COHORT-OPEN-ITEMS.md").write_text(ledger, encoding="utf-8")
     for repo, packets in seats.items():
-        d = peers / repo / "docs" / "status"
+        d = peers / repo / home
         d.mkdir(parents=True, exist_ok=True)
         for fn, body in packets.items():
             (d / fn).write_text(body, encoding="utf-8")
@@ -889,6 +894,147 @@ def main() -> int:
         code, res = inbound.scan(peers / "entity-core-keystone", peers)
         ok("a single-repo seat resolves to exactly itself",
            res["seat_repos"] == ["entity-core-keystone"], res["seat_repos"])
+
+        # ------------------------------------------------------------------
+        # A PACKET HOME IS A SET `[2026-09-27]`
+        #
+        # Replayed against the incident in BOTH directions, which is the
+        # standing rule here for a new or widened scope. The incident:
+        # `PACKET_DIR = "docs/status"` while the estate had moved to
+        # `docs/outbox/` — 411 packets across nine seats, and the run printed
+        # `0 owed` over the 132 that had not moved yet.
+        #
+        # The both-directions half matters more than the find: a check that
+        # only ever reports a gap cannot show that its pass condition is right,
+        # and `seats_without_packet_home` is exactly the kind of line that
+        # would otherwise fire on every seat forever.
+        # ------------------------------------------------------------------
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-a-arch.md": TO_ARCH},
+        }, home="docs/outbox")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        # ⚠ The could-not-look check comes FIRST and is its own assertion, and
+        # the reason is a live near-miss while writing this block: replaying the
+        # incident with the old one-home scope made `scan` return
+        # `{"error": ...}` with no `owed` key, so the suite **crashed** instead
+        # of reporting a named failure — and a `grep '^  FAIL'` over that run
+        # printed NOTHING. A validation pass that greps for failures and reads a
+        # traceback as silence has confirmed the opposite of what it claims.
+        ok("THE FOUNDING INCIDENT: docs/outbox is in scope at all",
+           "error" not in res, res.get("error"))
+        ok("...and a packet in docs/outbox is owed",
+           [Path(o["file"]).name for o in res.get("owed", [])]
+           == ["ROUTING-2026-09-27-a-arch.md"], res.get("owed", res.get("error")))
+        ok("...and docs/outbox is named in the homes the run printed",
+           "docs/outbox" in res.get("packet_homes", []), res.get("packet_homes"))
+        ok("...and the seat that HAS packets is not named as missing one",
+           "entity-core-go" not in res.get("seats_without_packet_home", []),
+           res.get("seats_without_packet_home"))
+
+        # The other direction, and it is a REGRESSION test: the old home has to
+        # keep working, because seats migrate at their own pace and arch itself
+        # had not moved at all when this was widened.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-b-arch.md": TO_ARCH},
+        }, home="docs/status")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        ok("docs/status still resolves — a migration is not a cutover",
+           [Path(o["file"]).name for o in res["owed"]]
+           == ["ROUTING-2026-09-27-b-arch.md"], res.get("owed", res.get("error")))
+
+        # A seat mid-migration holds the same packet in both homes. One
+        # obligation, however many directories — the same rule `dedupe_clones`
+        # already enforces across checkouts, arriving by a different road.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-c-arch.md": TO_ARCH},
+        }, home="docs/outbox")
+        st = peers / "entity-core-go" / "docs" / "status"
+        st.mkdir(parents=True, exist_ok=True)
+        (st / "ROUTING-2026-09-27-c-arch.md").write_text(TO_ARCH,
+                                                        encoding="utf-8")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        ok("the same packet in BOTH homes is ONE obligation",
+           len(res.get("owed", [])) == 1 and res.get("scanned") == 1,
+           (res.get("scanned"), res.get("owed", res.get("error"))))
+
+        # A seat with a packet home in NEITHER is NAMED, never counted as zero.
+        # `AGENTS-STANDARD.md` states this verbatim, and the absence it
+        # describes is byte-identical to a quiet channel in `by_seat`.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-d-arch.md": TO_ARCH},
+        }, home="docs/outbox")
+        silent = peers / "entity-core-rust"
+        (silent / ".git").mkdir(parents=True, exist_ok=True)
+        (silent / "docs").mkdir(parents=True, exist_ok=True)
+        (peers / "entity-core-go" / ".git").mkdir(parents=True, exist_ok=True)
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        ok("a repo with packets in NO scanned home is NAMED",
+           res.get("seats_without_packet_home") == ["entity-core-rust"],
+           res.get("seats_without_packet_home", res.get("error")))
+        ok("...and being named is not a finding — it never gates",
+           code == inbound.CLEAN or len(res.get("owed", [])) == 1,
+           (code, res.get("owed")))
+
+        # `--packet-dir` is ADDITIVE. A flag that replaced the defaults would
+        # let one invocation reintroduce precisely this blindness.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-e-arch.md": TO_ARCH},
+        }, home="docs/outbox")
+        od = peers / "entity-core-go" / "packets"
+        od.mkdir(parents=True, exist_ok=True)
+        (od / "ROUTING-2026-09-27-f-arch.md").write_text(TO_ARCH,
+                                                        encoding="utf-8")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers,
+                                 None, None, ("packets",))
+        ok("--packet-dir ADDS a home and cannot narrow the defaults",
+           sorted(Path(o["file"]).name for o in res.get("owed", []))
+           == ["ROUTING-2026-09-27-e-arch.md", "ROUTING-2026-09-27-f-arch.md"],
+           res.get("owed", res.get("error")))
+        # ⛔ The attribution half, and it was a LIVE defect found by reading this
+        # assertion's failure output rather than by running the gate. The owed
+        # records were built with a bare `p.parents[2].name` — correct for
+        # exactly `<repo>/docs/status/FILE.md` — so a packet at any other depth
+        # was charged to the PEER ROOT's directory name. In the fixture that
+        # printed `eco46`: a temp directory reported as a cohort seat. Depth is
+        # a property of where a seat chooses to file, which is the thing that
+        # just changed.
+        ok("...and a packet at an unusual DEPTH is charged to the right seat",
+           {o["seat"] for o in res.get("owed", [])} == {"entity-core-go"},
+           [o.get("seat") for o in res.get("owed", [])])
+
+        # An ARCHIVED packet is its own class: reported, never owed, and never
+        # in the packet total. Their archive records that recipients
+        # acknowledged — a claim about their tree, not a row in ours.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-g-arch.md": TO_ARCH},
+        }, home="docs/outbox")
+        ar = peers / "entity-core-py" / "docs" / "archive" / "outbox"
+        ar.mkdir(parents=True, exist_ok=True)
+        (ar / "ROUTING-2026-08-01-a-arch.md").write_text(TO_ARCH,
+                                                        encoding="utf-8")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        ok("an archived packet is counted in its OWN class",
+           res.get("archived_packets") == 1
+           and res.get("archived_by_seat") == {"entity-core-py": 1},
+           (res["archived_packets"], res.get("archived_by_seat")))
+        ok("...and is never owed, and never in the packet total",
+           res.get("scanned") == 1 and len(res.get("owed", [])) == 1
+           and all("archive" not in o["file"] for o in res.get("owed", [])),
+           (res.get("scanned"), res.get("owed", res.get("error"))))
+
+        # A peer's TRACKER moved to the new home is still found, and still
+        # attributed to the seat rather than to the string `docs`.
+        peers = build(tmp, "No citations here.\n", {
+            "entity-core-go": {"ROUTING-2026-09-27-h-arch.md": TO_OTHER},
+        }, home="docs/outbox")
+        t = peers / "entity-workbench-go" / "docs" / "outbox"
+        t.mkdir(parents=True, exist_ok=True)
+        (t / "TRACKER-entity-system-architecture.md").write_text(
+            "asks A-14..A-22\n", encoding="utf-8")
+        code, res = inbound.scan(peers / "entity-system-architecture", peers)
+        ok("a peer tracker in docs/outbox is found and attributed to the seat",
+           [r["seat"] for r in res.get("peer_trackers", [])] == ["entity-workbench-go"],
+           res.get("peer_trackers", res.get("error")))
 
     print()
     if FAILURES:

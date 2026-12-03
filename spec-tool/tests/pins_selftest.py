@@ -294,6 +294,48 @@ with tempfile.TemporaryDirectory() as tmp:
     code, res = run(home, [sib], branch="no-such-branch")
     ok("an absent published branch is 2, not a wall of red",
        code == pins.CANNOT_LOOK and "error" in res, "got %d" % code)
+
+    # ------------------------------------------------------------------
+    # THE PUBLISHED BRANCH IS THE ONE A READER CLONES, SO IT MAY BE REMOTE-ONLY
+    # `[2026-09-27]`
+    #
+    # The default was the bare local branch, and a working checkout that tracks
+    # only the development branch has no local `master` — so this gate returned
+    # COULD-NOT-LOOK in the seat it was written for, while a bearings document
+    # eight days earlier had published "706 of 712 unreachable" for it. Neither
+    # was wrong: the number was taken when a local `master` happened to exist,
+    # and a later release pass left the checkout without one. A 2 is not a
+    # measurement, so the published figure had been resting on a run nobody
+    # could reproduce.
+    # ------------------------------------------------------------------
+    print("\nthe published branch may exist only as a remote-tracking ref")
+    g(home, "branch", "-f", "pub", "HEAD")
+    g(home, "update-ref", "refs/remotes/origin/onlyremote", "HEAD")
+    ok("a LOCAL branch still resolves — the pass condition, unchanged",
+       pins.published_ref(Path(home), "pub") == "pub",
+       pins.published_ref(Path(home), "pub"))
+    ok("THE FOUNDING INCIDENT: origin/<branch> resolves when the local is absent",
+       pins.published_ref(Path(home), "onlyremote") == "origin/onlyremote",
+       pins.published_ref(Path(home), "onlyremote"))
+    code, res = run(home, [sib], branch="onlyremote")
+    ok("...and the scan runs rather than returning could-not-look",
+       code != pins.CANNOT_LOOK, (code, res.get("error")))
+    ok("...and the ref ACTUALLY USED is reported, not silently substituted",
+       res.get("branch") == "origin/onlyremote", res.get("branch"))
+    # A local branch WINS over the remote of the same name, because a caller who
+    # has one is asking about theirs.
+    g(home, "branch", "-f", "both", "HEAD")
+    g(home, "update-ref", "refs/remotes/origin/both", "HEAD")
+    ok("a local branch takes precedence over the remote of the same name",
+       pins.published_ref(Path(home), "both") == "both",
+       pins.published_ref(Path(home), "both"))
+    # And an already-qualified ref is never re-prefixed into origin/origin/x.
+    ok("an explicit origin/<x> is not re-prefixed",
+       pins.published_ref(Path(home), "origin/onlyremote") == "origin/onlyremote",
+       pins.published_ref(Path(home), "origin/onlyremote"))
+    ok("a name in NEITHER place is still could-not-look",
+       pins.published_ref(Path(home), "nowhere-at-all") is None,
+       pins.published_ref(Path(home), "nowhere-at-all"))
     bare = tmp / "bare"
     bare.mkdir()
     code, res = run(bare)

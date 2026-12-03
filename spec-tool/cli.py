@@ -18,6 +18,7 @@ that reads the one shared model (`model.py`) and the one config
     spec corpus [--root …|--vendor …|--json]               test-vector artifact gate
     spec convergence [--window N|--json]                   spec rate-of-change + pipeline
     spec charter [--charter …|--agents …|--json]           the discipline set, both homes
+    spec guidance [--gate|--owed|--json]                   tier-0 agent files vs their byte cap
     spec roster [--gate|--owed|--json]                     roadmap version columns vs spec headers
     spec sections [--gate|--owed|--json]                   one section number, one section
     spec arms [--doc N|--owed|--json]                      what a block refuses vs what the table enumerates
@@ -79,6 +80,7 @@ import coverage
 import census
 import vocab
 import charter
+import guidance
 import roster
 import arms
 import sections
@@ -119,6 +121,7 @@ DELEGATES = {
     "census": census.main,
     "vocab": vocab.main,
     "charter": charter.main,
+    "guidance": guidance.main,
     "roster": roster.main,
     "arms": arms.main,
     "sections": sections.main,

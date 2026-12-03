@@ -548,6 +548,24 @@ p_case("agent_guidance_file_is_caught",
        _pub("`AGENTS.md` L16 names the region to search", "internal-path-ref"))
 p_case("status_dir_is_caught",
        _pub("recorded in `docs/status/HANDOFF-2026-09-01-b.md`", "internal-path-ref"))
+# THE ROUTING HOMES, 2026-09-27. The estate moved sent packets from
+# `docs/status/` to `docs/outbox/`; a detector keyed on the old home goes quiet
+# on the new one and prints byte-identically to a clean scan. Asserted for both
+# the live outbox and its archive, because they were widened together and an
+# untested half of a widening is the half that silently does nothing.
+p_case("outbox_dir_is_caught",
+       _pub("sent as `docs/outbox/ROUTING-2026-09-16-b-entity-core-go.md`",
+            "internal-path-ref"))
+p_case("archived_outbox_dir_is_caught",
+       _pub("closed out in `docs/archive/outbox/ROUTING-2026-08-04-a.md`",
+            "internal-path-ref"))
+# The pass condition, so the widening is shown not to have gone broad: a bare
+# packet STEM is how the standard says to cite one, carries no internal path,
+# and must not fire. Without this the rule could be "flag anything named
+# ROUTING-" and every assertion above would still pass.
+p_case("a_bare_packet_stem_is_not_an_internal_path",
+       not _pub("answered in `ROUTING-2026-09-16-b-entity-core-go`",
+                "internal-path-ref"))
 p_case("discipline_letter_is_caught",
        _pub("This is L23 on the document axis.", "discipline-letter-ref"))
 p_case("discipline_letter_possessive_is_caught",

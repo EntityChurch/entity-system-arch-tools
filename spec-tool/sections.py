@@ -132,6 +132,39 @@ _A = _CFG.analyzer("sections")
 _RULES: Dict[str, str] = _A.get("rules", {})
 _DIRS: List[str] = _A.get("dirs", ["specs", "guides"])
 
+# ----------------------------------------------------------------------------
+# THE SCOPE STOPPED AT THE PUBLISHED SURFACE, AND THE DEFECT WAS 7 DEEP IN THE
+# INTERNAL LEDGER `[2026-09-27]`
+#
+# `_DIRS` is `specs` + `guides` — the published surface — so this gate has never
+# read the documents the cohort's whole open set actually lives in. Measured in
+# the architecture tree the day this was widened: `docs/COHORT-OPEN-ITEMS.md`
+# carried **120 distinct top-level `§` ids, 7 of them naming 15 sections**, and
+# the duplication cascaded into subsections — `§0t.1` and `§0t.2` each named two
+# unrelated subsections, while three rows elsewhere in the same file cited
+# `§0t.8` and resolved correctly only by luck of ordering.
+#
+# **A `§` id is the unit this ecosystem cites in, and an internal ledger is cited
+# harder than a spec is** — every ruling, every routing packet argument and every
+# tracker row points at one. The published/internal line is the wrong axis for
+# this check: what matters is whether a document is cited by number, and these
+# are.
+#
+# Tenth scope-set-once in this toolkit. The generalization is the standing one
+# and it keeps arriving: **when a gate takes a SCOPE, ask what it was set to and
+# when anyone last re-read it.**
+#
+# Declared as its own list rather than appended to `_DIRS`, because these are
+# WHOLE FILES at a fixed path rather than a directory tree, and because a seat
+# with no such ledger must not turn into a could-not-look.
+_LEDGERS: List[str] = _A.get("ledgers", [
+    "docs/COHORT-OPEN-ITEMS.md",
+    "docs/DESIGN-REGISTER.md",
+    "docs/DISCIPLINE-CHARTER.md",
+    "docs/ANTI-PATTERN-CASEBOOK.md",
+    "docs/status/WORKSTREAMS.md",
+])
+
 # `### §3.1 What each impl provides` / `### 1.5 Framing clarifications`.
 # The `§` is optional because the corpus spells it both ways — `EXTENSION-ROLE`
 # omits it and `GUIDE-CONFORMANCE` carries it, and a pattern requiring it would
@@ -282,20 +315,29 @@ def analyze(root: Path) -> Tuple[List[Tuple[str, Finding]], int, int]:
     findings: List[Tuple[str, Finding]] = []
     n_docs = 0
     n_heads = 0
+    targets: List[Path] = []
     for d in _DIRS:
         base = root / d
-        if not base.is_dir():
+        if base.is_dir():
+            targets.extend(sorted(base.rglob("*.md")))
+    # The internal ledgers, by path. A missing one is simply not scanned — a seat
+    # that keeps no such file is not a could-not-look, it is a seat with nothing
+    # here to check. See the `_LEDGERS` block.
+    for rel in _LEDGERS:
+        f = root / rel
+        if f.is_file() and f not in targets:
+            targets.append(f)
+
+    for p in targets:
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        heads = headings(text)
+        if not heads:
             continue
-        for p in sorted(base.rglob("*.md")):
-            text = p.read_text(encoding="utf-8", errors="ignore")
-            heads = headings(text)
-            if not heads:
-                continue
-            n_docs += 1
-            n_heads += len(heads)
-            rel = str(p.relative_to(root))
-            for f in analyze_doc(text):
-                findings.append((rel, f))
+        n_docs += 1
+        n_heads += len(heads)
+        rel = str(p.relative_to(root))
+        for f in analyze_doc(text):
+            findings.append((rel, f))
     return findings, n_docs, n_heads
 
 

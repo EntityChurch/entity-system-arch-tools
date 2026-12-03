@@ -180,6 +180,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/convergence_selftest.py
 	@$(PYTHON) spec-tool/tests/coverage_selftest.py
 	@$(PYTHON) spec-tool/tests/charter_selftest.py
+	@$(PYTHON) spec-tool/tests/guidance_selftest.py
 	@$(PYTHON) spec-tool/tests/roster_selftest.py
 	@$(PYTHON) spec-tool/tests/arms_selftest.py
 	@$(PYTHON) spec-tool/tests/sections_selftest.py

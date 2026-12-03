@@ -208,8 +208,38 @@ def resolve_in(repo: Path, tok: str) -> bool:
     return git(repo, "cat-file", "-e", "%s^{commit}" % tok) is not None
 
 
+def published_ref(repo: Path, branch: str) -> Optional[str]:
+    """`branch`, or `origin/<branch>` when only the remote-tracking ref exists.
+
+    ⛔ **The default was the bare local branch, and in a working checkout that
+    tracks only `dev` there is no local `master` — so this gate returned
+    COULD-NOT-LOOK in the seat it was written for `[2026-09-27]`.** Measured: a
+    bearings document had published *"706 of 712 unreachable"* for this gate eight
+    days earlier, and the gate answered `2` on the same tree. One of those two had
+    to be wrong, and it was neither — the number was taken when a local `master`
+    happened to exist, and a later release pass left the checkout without one. **A
+    `2` is not a measurement, so the published figure had been resting on a run
+    nobody could reproduce.**
+
+    The remote-tracking ref is the right fallback rather than a widening: **the
+    published branch is by definition the one a READER clones**, which is the
+    remote's, and a local `master` in a dev checkout is at best a stale copy of
+    it. Resolved in that order and the ref actually used is reported, because a
+    silent substitution is how a gate starts answering a different question than
+    the one it prints.
+    """
+    if git(repo, "rev-parse", "--verify", "--quiet", branch) is not None:
+        return branch
+    if "/" not in branch:
+        remote = "origin/%s" % branch
+        if git(repo, "rev-parse", "--verify", "--quiet", remote) is not None:
+            return remote
+    return None
+
+
 def reachable_from(repo: Path, tok: str, branch: str) -> Optional[bool]:
     """True/False, or None if `branch` does not exist in this repo (a 2)."""
+    branch = published_ref(repo, branch) or branch
     if git(repo, "rev-parse", "--verify", "--quiet", branch) is None:
         return None
     try:
@@ -307,10 +337,15 @@ def scan(root: Path, branch: str, siblings: List[Path]) -> Tuple[int, dict]:
                      "undeclared, so there is nothing to scope this to" % root}
 
     repos = [root] + [s for s in siblings if is_repo(s) and s != root]
-    if reachable_from(root, "HEAD", branch) is None:
+    ref = published_ref(root, branch)
+    if ref is None:
         return CANNOT_LOOK, {
-            "error": "branch %r does not exist in %s — cannot tell what the "
-                     "published surface contains" % (branch, root)}
+            "error": "neither %r nor origin/%s exists in %s — cannot tell what "
+                     "the published surface contains. A checkout that tracks only "
+                     "the development branch has no local published branch; fetch "
+                     "it or pass --branch"
+                     % (branch, branch, root)}
+    branch = ref
 
     findings: List[dict] = []
     scanned = considered = noise_dropped = 0

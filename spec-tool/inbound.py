@@ -10,7 +10,16 @@
     spec inbound --trackers            # peer TRACKER files naming this corpus
     spec inbound --since 2026-09-10    # the RECENT window — what is flowing now
     spec inbound --since 7d            # same, relative to today
+    spec inbound --packet-dir REL      # an ADDITIONAL packet home; additive
     spec inbound --json
+
+WHERE IT LOOKS, AND WHY THAT LINE IS IN THE SUMMARY
+
+`docs/outbox/` **and** `docs/status/`, both, per seat — the routing convention
+moved to `docs/outbox/` and the scan was one hardcoded string. See `PACKET_DIRS`
+for the measurement: 411 packets across nine seats, invisible, while the run
+printed `0 owed`. The homes searched are printed on every run, and **a sibling
+holding packets in none of them is NAMED rather than counted as zero.**
 
 WHAT THIS GATES, AND THE FAILURE IT IS BUILT ON
 
@@ -144,7 +153,54 @@ LEDGERS = ("docs/COHORT-OPEN-ITEMS.md",)
 OWN_TRACKER_GLOB = "TRACKER-*.md"
 
 PACKET_GLOB = "ROUTING-*.md"
-PACKET_DIR = "docs/status"
+
+# ----------------------------------------------------------------------------
+# A PACKET HOME IS A SET, NOT A CONSTANT — AND THIS WAS ONE STRING `[2026-09-27]`
+#
+# `PACKET_DIR = "docs/status"`, hardcoded, no override. Measured the day the
+# estate had finished moving: **411 packets across nine seats sat in
+# `docs/outbox/` and no run of this gate could see one of them** — core-go 122,
+# rust 103, generator 43, py 33, workbench-go 33, keystone 28, formalization 24,
+# conformance 15, browser-rust 7. The run reported `0 owed` over the 132 that
+# remained in one seat's `docs/status/`, and the lifetime count more than HALVED
+# (297 -> 132) while printing as a clean channel.
+#
+# **The remedy was already written down in a file loaded every session.**
+# `AGENTS-STANDARD.md`'s routing section says it verbatim: *"Any scanner of
+# yours keyed to a PATH rather than to a counterpart goes blind the day a
+# counterpart moves, and prints byte-identically to a clean scan. Glob both
+# homes, and name a counterpart with neither rather than counting it as zero."*
+# That overlay was synced into the architecture tree five days before this was
+# found and the scope was not re-read. Ninth could-not-look in this toolkit and
+# the first where the fix was sitting in an always-loaded document.
+#
+# Three consequences, and the third is the one that would have caught it:
+#
+#  * **Both live homes are globbed and both count.** A packet is one obligation
+#    wherever a seat files it; `dedupe_clones` already collapses on
+#    `(filename, sha256)`, so a seat mid-migration with copies in both is one.
+#  * **`--packet-dir` ADDS to these and never replaces them.** A flag that
+#    replaced the set would let the next invocation reintroduce exactly this
+#    blindness, one argument at a time. The lesson is that a path scope must not
+#    be settable to something narrower than the estate.
+#  * **A seat with a packet home in NEITHER is NAMED**, never counted as zero.
+#    `by_seat` reports what it found, so a migrated seat simply stopped
+#    appearing — indistinguishable from a seat that wrote nothing. That absence
+#    is the whole defect and it is now a printed line.
+PACKET_DIRS = ("docs/outbox", "docs/status")
+
+# Acknowledged packets, per `AGENTS-STANDARD.md`: a packet moves here once its
+# recipients confirm receipt. Scanned, reported in its OWN class, and NEVER
+# merged into the owed count or the packet total — the published numbers stay
+# comparable, and *archived is not delivered* cuts both ways: their archive is
+# their claim about acknowledgement, not our ledger's.
+ARCHIVED_PACKET_DIRS = ("docs/archive/outbox",)
+
+# A per-counterpart tracker's home is `docs/status/` by the standard, and it is
+# NOT the packet home — giving it its own name is what keeps the two scopes from
+# being widened or narrowed by accident again. Both live homes are globbed for
+# the same reason the packet scan is.
+TRACKER_DIRS = PACKET_DIRS
 
 # ----------------------------------------------------------------------------
 # A DOCUMENT THAT ADDRESSES US IN ITS FILENAME IS INBOUND, WHEREVER IT LIVES
@@ -549,15 +605,74 @@ def citing_tokens(stem: str, tokens: List[str]) -> List[str]:
     return [t for t in tokens if stem == t or stem.startswith(t + "-")]
 
 
-def iter_packets(peers: Path, self_names: Tuple[str, ...]) -> List[Path]:
+def packet_homes(extra: Optional[Tuple[str, ...]] = None) -> Tuple[str, ...]:
+    """The live packet homes, with any `--packet-dir` ADDED to the defaults.
+
+    Additive, never replacing: see the `PACKET_DIRS` block. A flag that could
+    narrow this scope is the defect, not the remedy.
+    """
+    homes = list(PACKET_DIRS)
+    for d in (extra or ()):
+        rel = d.strip().strip("/")
+        if rel and rel not in homes:
+            homes.append(rel)
+    return tuple(homes)
+
+
+def iter_packets(peers: Path, self_names: Tuple[str, ...],
+                 homes: Tuple[str, ...] = PACKET_DIRS) -> List[Path]:
     found: List[Path] = []
     for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
         if repo.name in self_names or repo.name.startswith("."):
             continue
-        d = repo / PACKET_DIR
-        if not d.is_dir():
+        for home in homes:
+            d = repo / home
+            if not d.is_dir():
+                continue
+            found.extend(sorted(d.glob(PACKET_GLOB)))
+    return found
+
+
+def seats_without_packet_home(peers: Path, self_names: Tuple[str, ...],
+                              homes: Tuple[str, ...] = PACKET_DIRS
+                              ) -> List[str]:
+    """Sibling repositories holding no `ROUTING-*` in ANY scanned home.
+
+    **`AGENTS-STANDARD.md`: name a counterpart with neither rather than counting
+    it as zero.** A seat that moved its outbox simply stopped appearing in
+    `by_seat`, which reads identically to a seat that has never written a packet
+    — and that absence is the entire 2026-09-27 defect. A seat legitimately
+    holds none, so this is REPORTED and never gated; the value is that a
+    migration becomes a visible line instead of a smaller number.
+    """
+    missing: List[str] = []
+    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+        if repo.name in self_names or repo.name.startswith("."):
             continue
-        found.extend(sorted(d.glob(PACKET_GLOB)))
+        if not (repo / ".git").exists():
+            continue
+        if any((repo / home).is_dir() and any((repo / home).glob(PACKET_GLOB))
+               for home in homes):
+            continue
+        missing.append(repo.name)
+    return missing
+
+
+def iter_archived_packets(peers: Path, self_names: Tuple[str, ...]
+                          ) -> List[Path]:
+    """Packets a peer has ARCHIVED — acknowledged, by their record.
+
+    Counted in its own class. See `ARCHIVED_PACKET_DIRS`.
+    """
+    found: List[Path] = []
+    for repo in sorted(p for p in peers.iterdir() if p.is_dir()):
+        if repo.name in self_names or repo.name.startswith("."):
+            continue
+        for home in ARCHIVED_PACKET_DIRS:
+            d = repo / home
+            if not d.is_dir():
+                continue
+            found.extend(sorted(d.glob(PACKET_GLOB)))
     return found
 
 
@@ -574,15 +689,17 @@ def peer_trackers(peers: Path, self_names: Tuple[str, ...],
     for repo in sorted(pp for pp in peers.iterdir() if pp.is_dir()):
         if repo.name in self_names or repo.name.startswith("."):
             continue
-        d = repo / PACKET_DIR
-        if not d.is_dir():
-            continue
-        for f in sorted(d.glob(PEER_TRACKER_GLOB)):
-            # strip the `TRACKER-` prefix and the extension before matching, so
-            # `TRACKER-entity-system-architecture.md` yields the bare name.
-            subject = f.stem[len("TRACKER-"):]
-            if names_us(subject, aliases):
-                found.append(f)
+        for home in TRACKER_DIRS:
+            d = repo / home
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob(PEER_TRACKER_GLOB)):
+                # strip the `TRACKER-` prefix and the extension before matching,
+                # so `TRACKER-entity-system-architecture.md` yields the bare
+                # name.
+                subject = f.stem[len("TRACKER-"):]
+                if names_us(subject, aliases):
+                    found.append(f)
     return found
 
 
@@ -633,17 +750,18 @@ def own_tracker_seats(root: Path, peers: Path,
     as counterparts would report reciprocity we do not have.
     """
     siblings = {p.name for p in peers.iterdir() if p.is_dir()}
-    d = root / PACKET_DIR
-    if not d.is_dir():
-        return []
     seats = []
-    for f in sorted(d.glob(OWN_TRACKER_GLOB)):
-        subject = f.stem[len("TRACKER-"):]
-        # A tracker naming one of our OWN seat repositories is not a
-        # counterpart — it would report reciprocity with ourselves.
-        if subject in siblings and subject not in self_names:
-            seats.append(subject)
-    return seats
+    for home in TRACKER_DIRS:
+        d = root / home
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob(OWN_TRACKER_GLOB)):
+            subject = f.stem[len("TRACKER-"):]
+            # A tracker naming one of our OWN seat repositories is not a
+            # counterpart — it would report reciprocity with ourselves.
+            if subject in siblings and subject not in self_names:
+                seats.append(subject)
+    return sorted(set(seats))
 
 
 def addressed_as(text: str, self_names: Tuple[str, ...]) -> List[str]:
@@ -766,7 +884,8 @@ def dedupe_clones(packets: List[Path],
 
 def scan(root: Path, peers: Optional[Path] = None,
          ledgers: Optional[List[str]] = None,
-         since: Optional[str] = None) -> Tuple[int, dict]:
+         since: Optional[str] = None,
+         packet_dirs: Optional[Tuple[str, ...]] = None) -> Tuple[int, dict]:
     root = root.resolve()
     self_name = root.name
     self_names = seat_repos(self_name)
@@ -823,10 +942,11 @@ def scan(root: Path, peers: Optional[Path] = None,
         # So trackers stand in for a missing ledger; they never supplement one.
         fallback: List[str] = []
         for base in seat_roots:
-            own = base / PACKET_DIR
-            if own.is_dir():
-                fallback.extend("%s/%s" % (PACKET_DIR, f.name)
-                                for f in sorted(own.glob(OWN_TRACKER_GLOB)))
+            for home in TRACKER_DIRS:
+                own = base / home
+                if own.is_dir():
+                    fallback.extend("%s/%s" % (home, f.name)
+                                    for f in sorted(own.glob(OWN_TRACKER_GLOB)))
         if fallback:
             candidates = sorted(set(fallback))
 
@@ -849,16 +969,20 @@ def scan(root: Path, peers: Optional[Path] = None,
                      % (", ".join(candidates), root)}
 
     trackers = peer_trackers(peers, self_names, aliases)
-    tracker_recs = [{"file": str(t), "seat": t.parents[2].name}
+    # `parents[2]` was right only for `<repo>/docs/status/FILE.md`; with two
+    # homes it is right for both, but `seat_of` is the function that knows and
+    # is what `seat_of`'s own docstring was written for.
+    tracker_recs = [{"file": str(t), "seat": seat_of(t, peers)}
                     for t in trackers]
 
-    packets = iter_packets(peers, self_names)
+    homes = packet_homes(packet_dirs)
+    packets = iter_packets(peers, self_names, homes)
     packets, collapsed = dedupe_clones(packets, None, peers)
     if not packets:
         return CANNOT_LOOK, {
             "error": "no %s found under any sibling's %s below %s — the scope "
                      "matched nothing, which is not an empty inbox"
-                     % (PACKET_GLOB, PACKET_DIR, peers)}
+                     % (PACKET_GLOB, " or ".join(homes), peers)}
 
     tokens = ledger_citations(ledger_text)
 
@@ -899,7 +1023,18 @@ def scan(root: Path, peers: Optional[Path] = None,
             other += 1
             continue
 
-        seat = p.parents[2].name
+        # `seat_of`, not `parents[2]`. **This line was the bare `parents[2]` and
+        # it is the attribution defect `seat_of` was written to fix, still live
+        # in the one pass that builds the owed records `[2026-09-27]`.** It was
+        # correct for exactly `<repo>/docs/status/FILE.md` and silently wrong for
+        # any other depth — so widening the scan to `docs/archive/outbox/`
+        # (depth 3) attributed a packet to the PEER ROOT's directory name, and a
+        # `--packet-dir packets` (depth 1) did too. Found by reading a failing
+        # assertion's output, where the seat field read `eco46`: **the fixture's
+        # temp directory, reported as a cohort seat.** A misattributed obligation
+        # names a party that cannot act on it, which is worse than a duplicated
+        # one — `dedupe_clones` says so in its own comment and calls `seat_of`.
+        seat = seat_of(p, peers)
         stem = stem_of(p.name)
         rec = {"file": str(p), "seat": seat, "stem": stem, "kind": kind,
                "date": packet_date(p.name),
@@ -1046,10 +1181,29 @@ def scan(root: Path, peers: Optional[Path] = None,
     for rec in owed + cited + cc_owed + ambiguous_credit:
         flow[rec["seat"]] = flow.get(rec["seat"], 0) + 1
 
+    no_home = seats_without_packet_home(peers, self_names, homes)
+    archived = iter_archived_packets(peers, self_names)
+    archived, _archived_clones = dedupe_clones(archived, None, peers)
+    archived_by_seat: Dict[str, int] = {}
+    for a in archived:
+        s = seat_of(a, peers)
+        archived_by_seat[s] = archived_by_seat.get(s, 0) + 1
+
     res = {
         "root": str(root),
         "peers": str(peers),
         "ledgers": seen_ledger,
+        # The homes actually globbed, printed every run. A scope that is not
+        # stated is a scope nobody re-reads — which is the 2026-09-27 defect.
+        "packet_homes": list(homes),
+        # Named, never counted as zero (`AGENTS-STANDARD.md`). A seat that moved
+        # its outbox out from under this scan disappears from `by_seat`, and a
+        # smaller number reads identically to a quiet channel.
+        "seats_without_packet_home": no_home,
+        # Their archive is their claim about acknowledgement, not our ledger's.
+        # Own class, never merged into the packet total or the owed count.
+        "archived_packets": len(archived),
+        "archived_by_seat": archived_by_seat,
         "scanned": len(packets),
         "collapsed_clones": collapsed,
         "clone_seats": sorted({c["seat"] for c in collapsed}),
@@ -1123,6 +1277,28 @@ def report(res: dict, gate: bool, owed_only: bool, unaddressed_only: bool,
           "the ledger, %d owed."
           % (res["scanned"], res["peers"], res["addressed_to_us"],
              res["cited"], len(res["owed"])))
+    # THE SCOPE IS PRINTED, EVERY RUN. `PACKET_DIR` was one hardcoded directory
+    # and 411 packets moved out from under it in silence; a scope that is stated
+    # can at least be disagreed with.
+    print("HOMES: globbed %s per seat. A home not listed here was not scanned, "
+          "and an unscanned home is not an empty one."
+          % " and ".join(res.get("packet_homes", [])))
+    if res.get("seats_without_packet_home"):
+        print("⚠ %d sibling repositor(ies) hold NO %s in any scanned home: %s. "
+              "Named rather than counted as zero — a seat that MOVED its outbox "
+              "and a seat that never wrote a packet are the same absence here, "
+              "and the first one is how this gate went blind on 2026-09-27."
+              % (len(res["seats_without_packet_home"]), PACKET_GLOB,
+                 ", ".join(res["seats_without_packet_home"])))
+    if res.get("archived_packets"):
+        print("%d archived packet(s) under %s — %s. NOT counted above and never "
+              "owed: a peer's archive is their record that recipients "
+              "acknowledged, which is a claim about their tree, not a row in "
+              "ours."
+              % (res["archived_packets"], "/".join(ARCHIVED_PACKET_DIRS),
+                 " · ".join("%s %d" % (k, v) for k, v in
+                            sorted(res.get("archived_by_seat", {}).items(),
+                                   key=lambda kv: -kv[1]))))
     # A SEAT IS NOT A REPOSITORY. Printed only when this one spans several, and
     # printed as a breakdown rather than a total, because `305 addressed here`
     # is a number nobody can check and a per-repo table is one a reader can
@@ -1259,6 +1435,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "(YYYY-MM-DD, or Nd for N days back). The scan still "
                          "covers everything; what the window excluded is "
                          "printed rather than dropped")
+    ap.add_argument("--packet-dir", action="append", default=None,
+                    metavar="REL",
+                    help="an ADDITIONAL repo-relative packet home; repeatable. "
+                         "Added to %s, never replacing them — a flag that could "
+                         "narrow this scope is the defect it exists for"
+                         % ", ".join(PACKET_DIRS))
     ap.add_argument("--json", action="store_true", help="emit JSON")
     args = ap.parse_args(argv)
 
@@ -1278,7 +1460,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception:  # noqa: BLE001
             root = Path.cwd()
 
-    code, res = scan(Path(root), args.peers, args.ledger, since)
+    code, res = scan(Path(root), args.peers, args.ledger, since,
+                     tuple(args.packet_dir or ()))
     if args.json:
         print(json.dumps(res, indent=1))
     else:
