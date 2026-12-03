@@ -379,6 +379,8 @@ def seat_aliases(members: Tuple[str, ...]) -> Tuple[str, ...]:
 # the next bold marker, never at the end of the line.
 TO_FIELD = re.compile(r"\*\*\s*(?:To|TO|to)\s*:?\s*\*\*\s*([^\n]*)")
 BOLD_STOP = re.compile(r"\*\*")
+# The addressee block ends at the first horizontal rule or level-2 heading.
+HEADER_END = re.compile(r"^(?:---\s*|## .*)$", re.M)
 
 # A cc may be its own bold field or ride inside the To: value. Three inline
 # spellings occur and all three must be stripped before the To: value is
@@ -407,16 +409,22 @@ def expand_braces(text: str) -> str:
     return BRACE.sub(sub, text)
 
 
-def field_value(text: str, pat: re.Pattern) -> Optional[str]:
-    """The value of a bold field, terminated at the next bold marker."""
-    m = pat.search(text)
-    if not m:
-        return None
-    val = m.group(1)
-    stop = BOLD_STOP.search(val)
-    if stop:
-        val = val[:stop.start()]
-    return val.strip()
+def field_values(text: str, pat: re.Pattern) -> List[str]:
+    """Every value of a bold field, each terminated at the next bold marker.
+
+    **Every occurrence, not the first** (2026-10-08). The standard writes one
+    addressee per line-item, so a packet to two seats has two `**To:**` lines.
+    `field_value` returned the first, and rust's and py's packets naming arch on
+    their SECOND `To:` line scored `other` — never owed, printed as clean.
+    """
+    out: List[str] = []
+    for m in pat.finditer(text):
+        val = m.group(1)
+        stop = BOLD_STOP.search(val)
+        if stop:
+            val = val[:stop.start()]
+        out.append(val.strip())
+    return out
 
 
 def names_us(value: str, aliases: Tuple[str, ...]) -> bool:
@@ -442,12 +450,18 @@ def addressee_clauses(text: str) -> Tuple[Optional[str], List[str]]:
     from the `To:` value the same way, and two copies of that rule is how the
     breakdown ends up disagreeing with the count it breaks down.
     """
-    to = field_value(text, TO_FIELD)
+    # Every `To:` line of the ADDRESSEE BLOCK — the packet's opening, before
+    # the first `---` rule or `##` heading. A body that quotes an example block
+    # is not addressed by the quote; a packet whose opening names no `To:` is
+    # `unaddressed` (UNKNOWN), never addressed by something deeper in its body.
+    # Measured 2026-10-08 over 1,098 packets in every home: the only packet this
+    # moves is go's `ROUTING-2026-09-16-d`, whose old first match was the inline
+    # code `` `**To:**` block `` — a phrase, naming nobody.
+    head = HEADER_END.split(text, maxsplit=1)[0]
+    tos = field_values(head, TO_FIELD)
+    to = " ".join(tos) if tos else None
 
-    cc_parts: List[str] = []
-    cc = field_value(text, CC_FIELD)
-    if cc:
-        cc_parts.append(cc)
+    cc_parts: List[str] = [c for c in field_values(text, CC_FIELD) if c]
     for m in CC_INLINE.finditer(text[:4000]):
         cc_parts.append(m.group(1) or m.group(2) or m.group(3) or "")
 

@@ -536,6 +536,35 @@ def main() -> int:
     ok("`browser-rust` does not fire inside a core-rust packet",
        inbound.classify("**To:** `entity-core-rust`\n", BROWSER) == "other")
 
+    # **Every `**To:**` line counts, not the first** (2026-10-08). The standard
+    # writes one addressee per line-item, so a packet to two seats carries two
+    # `**To:**` lines. The parser read only the first, so rust's and py's
+    # packets naming arch SECOND scored `other`, were never owed, and the run
+    # printed exactly as a clean one does. Both directions, both orders.
+    TWO_TO = ("**To:** `entity-core-go`\n**To:** `entity-system-architecture`\n"
+              "**From:** `entity-core-rust`\n**cc:** `entity-core-py`\n")
+    ARCH = inbound.ALIASES["entity-system-architecture"]
+    GO = inbound.ALIASES["entity-core-go"]
+    ok("a second `**To:**` line is an addressee",
+       inbound.classify(TWO_TO, ARCH) == "to")
+    ok("the first `**To:**` line is still an addressee",
+       inbound.classify(TWO_TO, GO) == "to")
+    ok("a cc under two `**To:**` lines stays a cc",
+       inbound.classify(TWO_TO, PY) == "cc")
+    ok("a seat on neither `**To:**` line is not addressed",
+       inbound.classify(TWO_TO, BROWSER) == "other")
+
+    # ...but only the ADDRESSEE BLOCK's lines. A body that quotes an example
+    # block in a code fence is not addressed by the quote (live case: go's
+    # `ROUTING-2026-09-16-d` teaches the three-field shape with arch as `To:`).
+    QUOTED = ("# ROUTING x → `entity-core-rust`\n\n**From:** `entity-core-go`\n\n---\n\n"
+              "The shape is:\n\n```\n**To:** `entity-system-architecture`\n```\n")
+    ok("a `**To:**` quoted in the body after `---` is not an addressee",
+       inbound.classify(QUOTED, ARCH) != "to")
+    HEADERLESS = "Some prose.\n**To:** `entity-system-architecture`\n"
+    ok("a packet with no header block still reads its first `**To:**`",
+       inbound.classify(HEADERLESS, ARCH) == "to")
+
     # The bare-nickname form the cohort actually writes in a cc list.
     BARE_CC = ("**To:** `entity-system-architecture`\n"
                "**cc:** `entity-core-keystone`, rust, py\n")

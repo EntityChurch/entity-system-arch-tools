@@ -139,9 +139,21 @@ PUBLISHED_LEAK_RULES = frozenset({
     "discipline-letter-ref", "proposal-artifact-unnamed",
 })
 
+# ---- rules that score in EVERY scope ------------------------------------------
+# `edit-residue` is not narrative and not a leak: it is a broken edit. A scripted
+# substitution whose replacement used `\1` without a capture group writes the
+# backreference itself into the document. Measured 2026-10-09: a core proposal's
+# home-table row lost its subject to a literal `\1` and stood through a full gate
+# run, because no rule reads for it. It belongs on specs and proposals alike, so
+# the default scope's filter below does not drop it, and it held zero hits across
+# both corpora when it was added. **It is not baseline-eligible**: with no debt to
+# hold, every hit gates, in every scope.
+ALL_SCOPE_RULES = frozenset({"edit-residue"})
+PUBLISHED_NARRATIVE_SCOPE = PUBLISHED_LEAK_RULES | ALL_SCOPE_RULES
+
 # scope name -> the rule subset it scores. A scope not listed runs the full rule
 # table, which is the historical behaviour for `core-specs-strict`.
-SCOPE_RULES = {"published-narrative": PUBLISHED_LEAK_RULES}
+SCOPE_RULES = {"published-narrative": PUBLISHED_NARRATIVE_SCOPE}
 
 # Set by `main` when a scope IS the publication declaration. See
 # `narrative_rules_apply`: document CLASS is a proxy for "will a stranger read
@@ -171,7 +183,16 @@ RULES = {
     "internal-path-ref":        ("error", "internal repo path or agent-guidance file named in a document that publishes"),
     "discipline-letter-ref":    ("error", "internal discipline letter (L6+) cited in a document that publishes"),
     "proposal-artifact-unnamed": ("error", "proposal whose title is a sentence and whose header does not name the artifact it proposes"),
+    "edit-residue":             ("error", "regex backreference (`\\1`, `\\g<1>`) left in prose by a scripted edit"),
 }
+
+# A backreference outside code is never prose. Inline code is stripped first, so a
+# document that DISCUSSES `\1` in backticks does not fire.
+EDIT_RESIDUE_RE = re.compile(r"\\(?:[1-9]|g<\d+>)")
+
+
+def edit_residue(line: str) -> bool:
+    return bool(EDIT_RESIDUE_RE.search(re.sub(r"`[^`\n]*`", "", line)))
 
 # `entity-browser-rust` was absent from this alternation for months, and the gap is
 # instructive: every *other* seat is caught by a bare word this list already carries
@@ -1081,6 +1102,8 @@ def analyze(path: Path, text: str) -> List[Finding]:
             findings.append(Finding("internal-path-ref", ln1, ln.strip()[:90]))
         if DISCIPLINE_LETTER_RE.search(strip_urls(ln)):
             findings.append(Finding("discipline-letter-ref", ln1, ln.strip()[:90]))
+        if edit_residue(ln):
+            findings.append(Finding("edit-residue", ln1, ln.strip()[:90]))
 
     # --- hash width pins (SPECIFICATION-FORMAT.md 8.4.5) ---
     # Deliberately scans INSIDE fences: every instance found in the 2026-08-10
@@ -1496,7 +1519,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         DEFAULT_ROOT, EXCLUDE_DIRS, EXCLUDE_FILES = (
             sc.root, sc.exclude_dirs, sc.exclude_files)
         only_rules = SCOPE_RULES.get(args.scope)
-        if only_rules is PUBLISHED_LEAK_RULES:
+        if only_rules is PUBLISHED_NARRATIVE_SCOPE:
             PUBLISHED_SURFACE_SCOPE = True
 
     roots = args.root or [DEFAULT_ROOT]

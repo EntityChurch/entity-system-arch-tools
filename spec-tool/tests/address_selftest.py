@@ -27,7 +27,9 @@ def env_for(stems, source_class, namespace=None):
     nick_re = re.compile(r"\b(" + "|".join(re.escape(k) for k in keys) + r")\b", re.I)
     return {
         "nick_re": nick_re, "nick_map": nick_map,
-        "stems": set(stems), "prefixes": {s.split("-")[0] for s in stems},
+        "stems": set(stems),
+        "prefixes": address.citation_prefixes(
+            set(stems), set(namespace if namespace is not None else stems)),
         "families": CFG.doc_families, "cfg": CFG,
         "namespace": set(namespace if namespace is not None else stems),
         "source_class": source_class,
@@ -416,6 +418,36 @@ def forward_marked_citation_in_normative_text_is_not_exempt():
             {"EXTENSION-ALPHA"})
     dg = [x for x in f if x.cls == "dangling"]
     assert dg and "normative text" in dg[0].note, f
+
+
+@case
+def a_sibling_corpus_family_is_recognised_when_grading_the_other_corpus():
+    # Grading the CORE corpus (no EXTENSION-* stem of its own) against an arch
+    # namespace: a core sentence naming an extension that exists nowhere is a
+    # phantom document. Before 2026-10-06 the token was never recognised.
+    f = run("ENTITY-CORE-X",
+            "# t\n\n## 1. s\n\nFreshness composes with `EXTENSION-ENCRYPTED-SESSION`, deliberately.\n",
+            set(), namespace={"ENTITY-CORE-X", "EXTENSION-ENCRYPTION"})
+    assert any(x.cls == "absent-doc" and x.target == "EXTENSION-ENCRYPTED-SESSION"
+               for x in f), [vars(x) for x in f]
+
+
+@case
+def a_sibling_corpus_section_citation_is_not_a_broken_self_reference():
+    # `EXTENSION-TREE §8` from core is governed by its doc token — not a bare
+    # §8 that the host (which has no §8) fails to hold.
+    f = run("ENTITY-CORE-X",
+            "# t\n\n## 1. s\n\nSee EXTENSION-TREE §8 for view trees.\n",
+            set(), namespace={"ENTITY-CORE-X", "EXTENSION-TREE"})
+    assert not any(x.cls == "bare-internal" for x in f), [vars(x) for x in f]
+
+
+@case
+def a_short_borrowed_prefix_does_not_make_a_ledger_id_a_citation():
+    f = run("ENTITY-CORE-X",
+            "# t\n\n## 1. s\n\nRuled at A-0 and A-SQL-008.\n",
+            set(), namespace={"ENTITY-CORE-X", "A-TABLE-YOU-OWN"})
+    assert not any(x.cls == "absent-doc" for x in f), [vars(x) for x in f]
 
 
 @case

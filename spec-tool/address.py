@@ -556,11 +556,28 @@ def extra_namespace(roots: List[Path]) -> Set[str]:
     return out
 
 
+def citation_prefixes(stems: Set[str], namespace: Set[str]) -> Set[str]:
+    """The doc-name prefixes that make a token a citation.
+
+    Drawn from EVERY document the namespace holds, not only the analysed
+    corpus's. Keyed to the analysed stems alone, grading the core corpus never
+    recognised an `EXTENSION-*` token at all — so a core sentence citing a
+    sibling extension that does not exist (`EXTENSION-ENCRYPTED-SESSION`, named
+    as the freshness mechanism in core §1.4) printed exactly like a clean run,
+    and every core citation of a real extension § was misread as a broken
+    self-reference. Earned 2026-10-06.
+
+    A prefix of one or two letters borrowed from the namespace (an exploration
+    titled `A-…`) would make every ledger id (`A-0`) a citation, so borrowed
+    prefixes need three letters; the analysed corpus's own are kept as-is."""
+    return ({s.split("-")[0] for s in stems}
+            | {s.split("-")[0] for s in namespace if len(s.split("-")[0]) >= 3})
+
+
 def collect(root: Path, excludes: Set[str], extra_ns: Optional[Set[str]] = None,
             exclude_files: Optional[Set[str]] = None) -> Tuple[List[Finding], Dict[str, Doc]]:
     docs = load_corpus(root, excludes, exclude_files)
     stems = set(docs)
-    prefixes = {s.split("-")[0] for s in stems}
     families = _CFG.doc_families
     nick_map = {k.lower(): v for k, v in _CFG.nicknames.items()}
     nick_re = None
@@ -571,6 +588,7 @@ def collect(root: Path, excludes: Set[str], extra_ns: Optional[Set[str]] = None,
     namespace = {p.stem for p in _CFG.scope("addressing-namespace").find_markdown()}
     if extra_ns:
         namespace = namespace | extra_ns
+    prefixes = citation_prefixes(stems, namespace)
     env = {
         "nick_re": nick_re, "nick_map": nick_map, "stems": stems,
         "prefixes": prefixes, "families": families,

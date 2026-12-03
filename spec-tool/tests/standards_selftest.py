@@ -847,6 +847,29 @@ finally:
     standards.PUBLISHED_SURFACE_SCOPE = _prev_pss
 p_case("d14_is_silent_in_the_default_scope", _default_scope == [])
 
+# ---- edit-residue: a scripted substitution's `\\1` written into prose ----------
+# Scores in EVERY scope (ALL_SCOPE_RULES): it is a broken edit, not narrative.
+_RESIDUE = "| subject | homes |\n|---|---|\n\\1 new §1.12 · §6.7 |"
+p_case("edit_residue_fires_on_published_surface",
+       len(_pub(_RESIDUE, "edit-residue")) == 1)
+_prev_pss = standards.PUBLISHED_SURFACE_SCOPE
+standards.PUBLISHED_SURFACE_SCOPE = False
+try:
+    _residue_default = [f for f in standards.analyze(_P("EXTENSION-X.md"), _RESIDUE + "\n")
+                        if f.rule == "edit-residue"]
+finally:
+    standards.PUBLISHED_SURFACE_SCOPE = _prev_pss
+p_case("edit_residue_fires_in_the_default_scope_too", len(_residue_default) == 1)
+p_case("edit_residue_fires_on_named_group", len(_pub("a \\g<2> b", "edit-residue")) == 1)
+p_case("edit_residue_silent_inside_inline_code",
+       _pub("a regex replacement writes `\\1` for the first group", "edit-residue") == [])
+p_case("edit_residue_silent_inside_a_fence",
+       _pub("```\nre.sub(r'(a)', r'\\1', s)\n```", "edit-residue") == [])
+p_case("edit_residue_is_never_baseline_eligible",
+       "edit-residue" not in standards.BASELINE_RULES)
+p_case("published_scope_runs_edit_residue",
+       "edit-residue" in standards.SCOPE_RULES["published-narrative"])
+
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s):")
     for f in FAILURES:
