@@ -105,6 +105,17 @@ DISCLOSURE_HEADING = re.compile(r"^\s*(?:\d+[.)]?\s*)?cell\s+disclosure\b", re.I
 # §5.3a binds. `RULED` is not one either — one live proposal is RULED and HELD.
 LANDED = re.compile(r"\b(FOLDED|IMPLEMENTED|LANDED)\b")
 STATUS_LINE = re.compile(r"^\*\*Status[:*]", re.I | re.M)
+TIER_LINE = re.compile(r"^\*\*Tier[:*]\**\s*(.*)$", re.I | re.M)
+# The tier is the declaration's FIRST word: "extension (`EXTENSION-ROLE`),
+# resting on the core proposal" is an extension, and a word search said core.
+CORE_TIER = re.compile(r"^[\W_]*core\b", re.I)
+# The arch tree files a proposal under `<state>/<tier>/`. With no `Tier:` line,
+# that directory is the declaration; `core/` and an unknown one stay in scope.
+NON_CORE_TIER_DIRS = ("applications", "conformance", "extensions", "process")
+CODE_SPAN = re.compile(r"`[^`\n]*`")
+# A proposal in one of these directories cannot authorize a change
+# (`SPECIFICATION-FORMAT` §9.2), so one that has not landed is not about to.
+CANNOT_LAND = ("banked", "declined", "superseded")
 
 READ_FROM = re.compile(r"\bread\s+from\b", re.I)
 # An explicit declaration that the fold touches no cell of the table.
@@ -234,9 +245,43 @@ def has_landed(rel: str, head: str) -> bool:
     if m:
         line_end = head.find("\n\n", m.start())
         status = head[m.start():line_end if line_end != -1 else len(head)]
-        if LANDED.search(status):
+        # A quoted name is not the status's own word: a review's filename in
+        # backticks (`...-ARE-LANDED-AND-...`) scored a DRAFT as landed.
+        if LANDED.search(CODE_SPAN.sub("", status)):
             return True
     return "/implemented/" in "/" + rel.replace("\\", "/")
+
+
+def tier_of(head: str) -> Optional[str]:
+    m = TIER_LINE.search(head)
+    return m.group(1).strip() if m else None
+
+
+def out_of_scope_reason(rel: str, head: str, landed: bool) -> Optional[str]:
+    """Why §5.3a does not reach this proposal at all, or None.
+
+    §5.3a binds **a fold into the core protocol**. A proposal whose declared
+    tier is not core folds into an extension, a convention or a guide, and
+    names a core revision only because it rides with one: scoring it as a core
+    fold reported two companions of landed core folds as undisclosed while
+    their core proposals were disclosed. A proposal with NO tier line stays in
+    scope: absence is not evidence of a tier. And a pending proposal that is
+    banked, declined or superseded is not about to land.
+    """
+    tier = tier_of(head)
+    parts = rel.replace("\\", "/").split("/")
+    if tier is not None:
+        if not CORE_TIER.search(tier):
+            return "tier %r — §5.3a binds a fold into the core protocol" % tier
+    else:
+        d = next((x for x in parts[:-1] if x in NON_CORE_TIER_DIRS), None)
+        if d:
+            return ("filed under %s/ with no `Tier:` line — §5.3a binds a fold "
+                    "into the core protocol" % d)
+    if not landed and any(d in parts for d in CANNOT_LAND):
+        return "not landed and in %s/ — it cannot land as it stands" % next(
+            d for d in CANNOT_LAND if d in parts)
+    return None
 
 
 def analyze(rel: str, text: str, floor: Rev) -> Optional[dict]:
@@ -246,6 +291,7 @@ def analyze(rel: str, text: str, floor: Rev) -> Optional[dict]:
         return None
     target = max(revs)
     landed = has_landed(rel, head)
+    excluded = out_of_scope_reason(rel, head, landed)
     # A LANDED fold is scoped by the revision it landed as: §5.3a binds forward
     # and does not reach backwards.
     #
@@ -261,8 +307,11 @@ def analyze(rel: str, text: str, floor: Rev) -> Optional[dict]:
         "file": rel,
         "revision": fmt_rev(target),
         "landed": landed,
-        "in_scope": (target > floor) if landed else True,
-        "reason": "landed as %s" % fmt_rev(target) if landed
+        "in_scope": (excluded is None
+                     and ((target > floor) if landed else True)),
+        "excluded": excluded,
+        "reason": excluded if excluded
+                  else "landed as %s" % fmt_rev(target) if landed
                   else "pending — it lands past the binding line",
         "findings": [],
         "cells": 0,
@@ -369,7 +418,9 @@ def scan(roots: List[Path], binds_from: str = DEFAULT_BINDS_FROM
         "in_scope": len(in_scope),
         "in_scope_landed": len([r for r in in_scope if r["landed"]]),
         "in_scope_pending": len([r for r in in_scope if not r["landed"]]),
-        "out_of_scope_landed": len([r for r in results if not r["in_scope"]]),
+        "out_of_scope_landed": len([r for r in results
+                                    if not r["in_scope"] and not r["excluded"]]),
+        "out_of_scope_excluded": len([r for r in results if r["excluded"]]),
         "with_findings": len(findings),
         "cells_disclosed": sum(r["cells"] for r in in_scope),
         "by_state": by_state,
@@ -391,10 +442,12 @@ def report(res: dict, gate: bool, owed_only: bool) -> None:
     print("§5.3a binds forward from %s (that revision is the last one outside "
           "the rule)." % res["binds_from"])
     print("%d proposal(s) scanned · %d name a core revision · %d in scope "
-          "(%d pending, %d landed past the line) · %d landed before it."
+          "(%d pending, %d landed past the line) · %d landed before it · %d "
+          "not a core fold, or cannot land (`--json` lists each with its "
+          "reason)."
           % (res["scanned"], res["name_a_revision"], res["in_scope"],
              res["in_scope_pending"], res["in_scope_landed"],
-             res["out_of_scope_landed"]))
+             res["out_of_scope_landed"], res["out_of_scope_excluded"]))
 
     for r in res["results"]:
         if not r["findings"]:

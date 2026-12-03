@@ -80,12 +80,14 @@ def draft(rev="0.8.2.40", **kw):
                **kw)
 
 
-def run(docs, roots=("corpus",), **kw):
+def run(docs, roots=("corpus",), subdirs=(), **kw):
     with tempfile.TemporaryDirectory() as td:
         paths = []
         for r in roots:
             d = Path(td) / r / "docs" / "proposals"
             d.mkdir(parents=True, exist_ok=True)
+            for sd in subdirs:
+                (d / sd).mkdir(parents=True, exist_ok=True)
             paths.append(Path(td) / r)
         for name, (where, body) in docs.items():
             (Path(td) / where / "docs" / "proposals" / name).write_text(
@@ -344,6 +346,76 @@ This corrects a reading of `0.8.2.40` and cites `0.8.2.41` twice.
     ok("a second root is scanned, not ignored",
        code == disclose.VIOLATIONS and res["scanned"] == 2, res)
     ok("...and both roots are reported", len(res["roots"]) == 2, res["roots"])
+
+    # --- a quoted name is not the status's own word -------------------------
+    quoted = doc(status="DRAFT 6 — the review is `REVIEW-WHETHER-ITS-WORDS-"
+                        "ARE-LANDED-AND-WHETHER-IT-OVERRIDES`, names 0.8.2.40",
+                 disclosure="")
+    _c, res = run({"P-Q.md": ("corpus", quoted)})
+    r = result(res, "P-Q.md")
+    ok("a LANDED inside a backticked filename does not make a DRAFT landed",
+       not r["landed"], r)
+    ok("...and it is still in scope as pending", r["in_scope"], r)
+    bare = doc(status="LANDED at `ENTITY-CORE-PROTOCOL` 0.8.2.40", disclosure="")
+    _c, res = run({"P-L.md": ("corpus", bare)})
+    ok("the status's own LANDED outside backticks still reads as landed",
+       result(res, "P-L.md")["landed"], result(res, "P-L.md"))
+
+    # --- §5.3a binds core folds; a companion fold is not one --------------
+    ext = doc(lead="**Tier:** application convention.\n", disclosure="")
+    core = doc(lead="**Tier:** core.\n", disclosure="")
+    notier = doc(disclosure="")
+    code, res = run({"P-X.md": ("corpus", ext), "P-C.md": ("corpus", core),
+                     "P-N.md": ("corpus", notier)})
+    rx, rc, rn = (result(res, n) for n in ("P-X.md", "P-C.md", "P-N.md"))
+    ok("a non-core tier that names a core revision is out of scope",
+       not rx["in_scope"] and not rx["findings"] and rx["excluded"], rx)
+    ok("a core tier is still in scope and still fires",
+       rc["in_scope"] and "disclosure-missing" in codes(rc), rc)
+    ok("NO tier line stays in scope: absence is not a tier",
+       rn["in_scope"] and "disclosure-missing" in codes(rn), rn)
+    ok("...and the exclusion is counted, not dropped",
+       res["out_of_scope_excluded"] == 1, res["out_of_scope_excluded"])
+
+    lead_core = doc(lead="**Tier:** extension (`EXTENSION-ROLE`), resting on "
+                         "the core proposal\n", disclosure="")
+    tiered_core = doc(lead="**Tier:** core (with an extension half)\n",
+                      disclosure="")
+    code, res = run({"P-R.md": ("corpus", lead_core),
+                     "P-T.md": ("corpus", tiered_core)})
+    ok("the tier is its FIRST word: an extension that mentions core is not core",
+       not result(res, "P-R.md")["in_scope"], result(res, "P-R.md"))
+    ok("...and a core tier with a qualifier is core",
+       result(res, "P-T.md")["in_scope"], result(res, "P-T.md"))
+    code, res = run({"extensions/P-E.md": ("corpus", draft(disclosure="")),
+                     "core/P-K.md": ("corpus", draft(disclosure="")),
+                     "extensions/P-W.md": ("corpus", doc(
+                         lead="**Tier:** core.\n", disclosure=""))},
+                    subdirs=("extensions", "core"))
+    ok("no Tier line under extensions/ is an extension",
+       not result(res, "P-E.md")["in_scope"], result(res, "P-E.md"))
+    ok("no Tier line under core/ stays in scope",
+       result(res, "P-K.md")["in_scope"], result(res, "P-K.md"))
+    ok("a declared core Tier wins over the directory it is filed in",
+       result(res, "P-W.md")["in_scope"], result(res, "P-W.md"))
+
+    # --- a pending proposal that cannot land is not about to ----------------
+    code, res = run({"banked/P-B.md": ("corpus", draft(disclosure="")),
+                     "declined/P-D.md": ("corpus", draft(disclosure="")),
+                     "active/P-A.md": ("corpus", draft(disclosure=""))},
+                    subdirs=("banked", "declined", "active"))
+    ok("a pending proposal in banked/ is out of scope",
+       not result(res, "P-B.md")["in_scope"], result(res, "P-B.md"))
+    ok("a pending proposal in declined/ is out of scope",
+       not result(res, "P-D.md")["in_scope"], result(res, "P-D.md"))
+    ok("a pending proposal in active/ still fires",
+       "disclosure-missing" in codes(result(res, "P-A.md")),
+       result(res, "P-A.md"))
+    code, res = run({"superseded/P-S.md": ("corpus", doc(disclosure=""))},
+                    subdirs=("superseded",))
+    ok("a LANDED proposal later superseded is still scoped by its revision",
+       "disclosure-missing" in codes(result(res, "P-S.md")),
+       result(res, "P-S.md"))
 
     # --- could-not-look is not a pass --------------------------------------
     with tempfile.TemporaryDirectory() as td:
