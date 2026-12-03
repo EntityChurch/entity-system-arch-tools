@@ -169,6 +169,74 @@ def duplicate_ids(reg_text: str) -> List[dict]:
     return [{"id": rid, "rows": len(lines), "lines": lines}
             for rid, lines in sorted(seen.items()) if len(lines) > 1]
 
+# THE SECOND RULE — a row carries a CONCLUSION, never a BUILD STATE.
+#
+# `docs/DESIGN-REGISTER.md` §1 states it itself: *"No build state. 'Seat X has
+# implemented Y' expires (L9) and belongs in `docs/COHORT-OPEN-ITEMS.md` or a
+# dated status doc. A row here is a design conclusion, which does not expire on
+# someone else's commit."* **That rule had no enforcement point**, which this
+# repo's own standard calls theater — and it was broken in the session that
+# added this check, caught by a human re-reading §1 for an unrelated reason.
+#
+# What makes it mechanical is that a build-state claim has two signatures and
+# both are cheap to recognise:
+#
+#   a BARE SHORT SHA     `be8b5c50`, `1bb1230`   — a pin, and a pin names a
+#                                                  moment, which is what expires
+#   a SOURCE-LINE CITE   `execute.go:875`        — a claim about code as it
+#                                                  stands in one tree right now
+#
+# Deliberately NOT flagged, each for a stated reason:
+#
+#   * **64-hex content digests.** A content hash does not expire — it is the
+#     citation form this ecosystem asks for. Bounded above at 12 so a sha256 and
+#     a `core_gate_fingerprint` pass untouched, which is the same carve-out
+#     `spec pins` makes.
+#   * **Version strings** (`0.8.3.35`) and **section numbers** (`§3474`): a
+#     digit run with no hex letter in it is never a sha, and a row must be able
+#     to cite the text it rests on.
+#   * **`.md:NNN`.** A prose document's line number is a bad citation but not a
+#     build-state claim, and `spec address` already owns citation form.
+#
+# The detector requires BOTH a digit and an `a`–`f` letter inside the token,
+# because without the digit every ordinary word spelled from those six letters
+# (`decade`, `facade`, `deface`) reads as a sha, and a check that fires on
+# English is a check that gets switched off.
+SHORT_SHA = re.compile(r"(?<![0-9a-zA-Z])(?=[0-9a-f]{7,12}(?![0-9a-zA-Z]))"
+                       r"(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,12}")
+
+# Identifiers that are spelled entirely from hex characters and are not shas.
+# Measured when this check was introduced: across 1,239 register rows this list
+# has exactly one member, and leaving it out cost one false positive in
+# sixty-one tokens. Kept as a list anyway, because the FIX for a false positive
+# must not be loosening the pattern — that is the move the ratchet exists to
+# prevent, and a named exception stays reviewable where a widened regex does not.
+SHA_LOOKALIKES = {"ed25519"}
+SOURCE_LINE = re.compile(r"\b[\w./-]+\.(?:go|rs|py|ts|tsx|js|c|h|cpp|java|"
+                         r"toml|yaml|yml|sh|sql):\d+\b")
+
+
+def build_state_rows(reg_text: str) -> List[dict]:
+    """Rows carrying a pin or a source-line cite — a build state, per §1.
+
+    Enumerated with the token, never counted: the whole value of the finding is
+    *which row and which token*, because the remedy is to move that sentence to
+    the ledger and leave the conclusion behind. A count would say a number and
+    name no edit.
+    """
+    out: List[dict] = []
+    for n, line in enumerate(reg_text.splitlines(), 1):
+        m = ROW_ID.match(line)
+        if not m:
+            continue
+        hits = sorted({h for h in SHORT_SHA.findall(line)
+                       if h not in SHA_LOOKALIKES}
+                      | set(SOURCE_LINE.findall(line)))
+        if hits:
+            out.append({"id": m.group(1), "line": n, "tokens": hits})
+    return out
+
+
 # The shortest tail we will accept as a citation. Below this a match is noise —
 # a three-character stem would hit inside unrelated prose and report a false
 # clean, which is the direction that costs the most.
@@ -325,6 +393,7 @@ def scan(root: Path) -> Tuple[int, dict]:
         owed.append({"file": rel, "stem": stem})
 
     dups = duplicate_ids(reg_text)
+    build_state = build_state_rows(reg_text)
 
     res = {
         "root": str(root),
@@ -337,7 +406,13 @@ def scan(root: Path) -> Tuple[int, dict]:
         "row_ids": len(set(ROW_ID.match(l).group(1)  # type: ignore[union-attr]
                            for l in reg_text.splitlines()
                            if ROW_ID.match(l))),
+        "build_state": build_state,
     }
+    # `build_state` is reported and NOT gated on introduction. This population
+    # has never been reconciled — 51 rows at the check's first run — and a gate
+    # that is red the day it ships is a gate someone switches off, which is the
+    # reasoning `spec inbound` already applies to its own unreconciled
+    # population. It becomes gateable the session the 51 are moved.
     return (VIOLATIONS if (owed or dups) else CLEAN), res
 
 
@@ -378,6 +453,21 @@ def report(res: dict, gate: bool, owed_only: bool) -> None:
         print("to discharge one: read both rows, see which the outside "
               "citations meant, and give the OTHER a new id or an `a`/`b` "
               "suffix. Never renumber blind.")
+    bs = res.get("build_state", [])
+    if bs:
+        print("\n%d row(s) carry a BUILD STATE — a bare short sha, or a "
+              "source-line cite. §1 of the register puts those in "
+              "docs/COHORT-OPEN-ITEMS.md or a dated status doc: a row is a "
+              "design conclusion, and a conclusion does not expire on someone "
+              "else's commit (L9)." % len(bs))
+        for b in bs:
+            print("  %-10s line %-6d %s"
+                  % (b["id"], b["line"], ", ".join(b["tokens"])))
+        print("counted and NOT gated: this population has never been "
+              "reconciled, and a gate red on introduction is one people switch "
+              "off. To discharge one, move the pinned sentence to the ledger "
+              "and leave the conclusion in the row.")
+
     if not gate:
         print("reader mode — exits 0. Run with --gate to enforce.")
     print("to discharge one: add a register row pointing at it, or put "

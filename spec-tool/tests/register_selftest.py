@@ -281,6 +281,46 @@ with tempfile.TemporaryDirectory() as td:
        res["owed"] == [] and res["row_ids"] == 2,
        "owed=%r row_ids=%r" % (res["owed"], res.get("row_ids")))
 
+    print("\n  THE SECOND RULE — a row carries a conclusion, never a build state")
+
+    bs = register.build_state_rows(
+        "| **SC-45** | q | built at `be8b5c50` `core/protocol/execute.go:875` |\n")
+    ok("a bare short sha in a row is a finding",
+       len(bs) == 1 and "be8b5c50" in bs[0]["tokens"], "bs=%r" % bs)
+    ok("a source-line cite in a row is a finding",
+       len(bs) == 1 and "core/protocol/execute.go:875" in bs[0]["tokens"],
+       "bs=%r" % bs)
+    ok("the finding names the row id and its line, never just a count",
+       bs[0]["id"] == "SC-45" and bs[0]["line"] == 1, "bs=%r" % bs)
+
+    print("  and the carve-outs, each of which would make it fire on English "
+          "or on the citation form this ecosystem asks for")
+    ok("a 64-hex CONTENT digest passes — it does not expire",
+       register.build_state_rows(
+           "| **A-1** | q | `%s` |\n" % ("a" * 63 + "1")) == [])
+    ok("a version string is not a sha",
+       register.build_state_rows("| **A-1** | q | `0.8.3.35` and §3474 |\n") == [])
+    ok("a word spelled from hex letters is not a sha (no digit)",
+       register.build_state_rows("| **A-1** | q | a facade, a decade |\n") == [])
+    ok("`ed25519` is a named lookalike, not a loosened pattern",
+       register.build_state_rows("| **A-1** | q | signed `ed25519` |\n") == []
+       and "ed25519" in register.SHA_LOOKALIKES)
+    ok("a prose document's line number is not a build state",
+       register.build_state_rows("| **A-1** | q | `GUIDE.md:412` |\n") == [])
+    ok("a sha OUTSIDE a row is not this check's business",
+       register.build_state_rows("prose at `be8b5c50` is fine\n") == [])
+
+    print("  and it is reported, NOT gated, on introduction")
+    root = build(
+        tmp / "h",
+        "# R\n\n| **A-1** | q | measured at `be8b5c50` |\n",
+        {"docs/proposals/active/PROPOSAL-NO-CONCLUSION.md":
+         "# p\n\nDesign-Conclusions: none\n"})
+    code, res = register.scan(root)
+    ok("a build-state row alone does not make the run a finding",
+       code == register.CLEAN and len(res["build_state"]) == 1,
+       "code=%r bs=%r" % (code, res.get("build_state")))
+
 print()
 if FAILURES:
     print("FAILED: %d" % len(FAILURES))

@@ -941,6 +941,63 @@ with tempfile.TemporaryDirectory() as _td:
 p_case("extra_roots_default_strict_scope_names_the_glossary",
        "glossary" in [r.name for r in standards._CFG.scope("core-specs-strict").extra_roots])
 
+# --- peer-outcome-count: a spec that COUNTS seats is build state without a name ---
+# The positives are the seven sentences the core carried at 0.8.3.41, reduced.
+def _outcomes(text):
+    return [f for f in standards.analyze(Path("specs/X.md"), text) if f.rule == "peer-outcome-count"]
+for _n, _t in [
+        ("outcome_all_three_ground_up_drive", "All three ground-up implementations drive the wide reading."),
+        ("outcome_four_peers_were_measured", "and four peers were measured bare-closing or silently dropping it"),
+        ("outcome_eight_of_eight", "Eight of eight live peers implement this section."),
+        ("outcome_ratio_reference_peers", "a cross-impl audit found 6/6 reference peers already enforced (a)"),
+        ("outcome_three_produced", "three independent implementations produced three different answers")]:
+    p_case(_n, len(_outcomes(_t)) == 1)
+for _n, _t in [
+        ("outcome_normative_two_peers_must", "Two conformant peers MUST agree on the key."),
+        ("outcome_normative_both_peers_derive", "Both peers MUST derive the same key."),
+        ("outcome_inline_code_is_not_prose", "The vector `all three peers passed` is a fixture name.")]:
+    p_case(_n, len(_outcomes(_t)) == 0)
+p_case("outcome_is_warn_never_gates", standards.RULES["peer-outcome-count"][0] == "warn")
+
+# Widened 2026-11-30: the second review's sentences, reduced. Each was missed by the
+# seven-sentence vocabulary above.
+for _n, _t in [
+        ("outcome_impls_guessing", "two impls guessing the typing diverge on ALLOW"),
+        ("outcome_codecs_reproduced", "the order was reproduced by two independent codecs"),
+        ("outcome_artifacts_answered", "three artifacts answered 200 with an unauthorized entity"),
+        ("outcome_singular_measured", "An implementation was measured answering 501 here."),
+        ("outcome_in_one_implementation", "found and fixed in one implementation"),
+        ("outcome_adopted_by_all_three", "the pattern adopted by all three reference implementations this revision"),
+        ("outcome_independent_diverged", "Independent implementations diverged on the code for this input"),
+        ("outcome_measured_and_fixed", "a denial of service of exactly this shape was measured and fixed"),
+        ("outcome_bold_measured", "**Measured:** on a continuation's standing leg the value arrives"),
+        ("outcome_no_current_impl", "(no current implementation exhibits this shape)")]:
+    p_case(_n, len(_outcomes(_t)) == 1)
+for _n, _t in [
+        ("outcome_normative_every_implementation_must", "Every implementation MUST refuse it."),
+        ("outcome_normative_an_implementation_may", "An implementation MAY cache the result.")]:
+    p_case(_n, len(_outcomes(_t)) == 0)
+
+# --- seat-repo-ref: a seat impl-team-ref does not list ---
+def _seats(text):
+    return [f for f in standards.analyze(Path("specs/X.md"), text) if f.rule == "seat-repo-ref"]
+for _n, _t in [
+        ("seat_conformance_repo", "Reported as F20 by entity-system-conformance while authoring."),
+        ("seat_formalization_repo", "as entity-core-formalization models it"),
+        ("seat_oracle_name", "Conformance: `validate-peer`'s security category asserts these."),
+        ("seat_go_source_path", "see `core/capability/delegation.go:VerifyChain`"),
+        ("seat_language_triple", "Reference impls (Go/Rust/Python) publish them."),
+        ("seat_language_possessive", "is equally conformant (e.g., Go's deferred model).")]:
+    p_case(_n, len(_seats(_t)) == 1)
+for _n, _t in [
+        ("seat_protocol_label_is_not_a_seat", "the HKDF label `entity-core-plain` binds the channel"),
+        ("seat_doc_name_is_a_citation", "as ENTITY-CORE-PROTOCOL §1.2 says"),
+        ("seat_listed_seat_is_one_finding", "entity-core-go and validate-peer agree")]:
+    p_case(_n, len(_seats(_t)) == 0)
+p_case("seat_listed_seat_still_errors", any(f.rule == "impl-team-ref" for f in standards.analyze(
+    Path("specs/X.md"), "entity-core-go and validate-peer agree")))
+p_case("seat_repo_ref_is_warn_never_gates", standards.RULES["seat-repo-ref"][0] == "warn")
+
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s):")
     for f in FAILURES:

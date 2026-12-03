@@ -185,6 +185,8 @@ RULES = {
     "discipline-letter-ref":    ("error", "internal discipline letter (L6+) cited in a document that publishes"),
     "proposal-artifact-unnamed": ("error", "proposal whose title is a sentence and whose header does not name the artifact it proposes"),
     "edit-residue":             ("error", "regex backreference (`\\1`, `\\g<1>`) left in prose by a scripted edit"),
+    "peer-outcome-count":       ("warn",  "a recorded peer outcome — a count of implementations that did something — in normative text (rationale; it belongs to the proposal)"),
+    "seat-repo-ref":            ("warn",  "an ecosystem repository, oracle or implementation source named in normative text, outside impl-team-ref's list (warn until the cleanup that removes the corpus's existing ones folds)"),
     "peer-path-unslashed":      ("error", "a peer-first path written without its leading `/` (core §1.4: it names the LOCAL namespace)"),
 }
 
@@ -215,6 +217,82 @@ def edit_residue(line: str) -> bool:
 # (`{delegate_peer_id}/{hash}`), and neither is a tree path.
 PEER_PATH_UNSLASHED_RE = re.compile(
     r"(?<![/\w}])\{[a-z_]*(?:peer|signer|granter|author|constituent|publisher)[a-z_]*\}/[a-z_]")
+
+
+# A RECORDED PEER OUTCOME IS BUILD STATE WITHOUT A NAME. `impl-team-ref` catches
+# a spec that names a seat; it cannot catch one that COUNTS them, and the core
+# carried seven such sentences at 0.8.3.41 ("All three ground-up implementations
+# drive the wide reading", "four peers were measured bare-closing …", "Eight of
+# eight live peers implement this section"). An independent check-set author
+# found them, because a suite author cannot decline normative text and a
+# recorded outcome is an answer key. A hand grep for the one they quoted missed
+# it. The shape: a count, an optional qualifier, a noun for the implementations,
+# then a verb of having done something; or "N of N peers".
+# WARN, not error: it has true negatives that read the same ("both peers agreed
+# the rendezvous key" describes the protocol, not a measurement), and the core's
+# seven leave only when their removal folds.
+_OUTCOME_N = r"(?:all|both|every|two|three|four|five|six|seven|eight|nine|ten|\d+)"
+_OUTCOME_ADJ = r"(?:(?:ground-up|reference|live|independent|independently\s+written|core)\s+)*"
+#
+# WIDENED 2026-11-30. The noun and verb sets were the seven sentences' own words,
+# so the rule caught exactly those seven and nothing else: a second review found
+# some thirty more in the same document ("two impls guessing the typing diverge",
+# "reproduced by two independent codecs", "three artifacts answered `200`", "An
+# implementation was measured answering", "found and fixed in one
+# implementation", "adopted by all three reference implementations"). Same
+# defect as `impl-team-ref`'s missing seat: the vocabulary of the instance, not
+# of the class. The class is (a count or a quantifier) + (any noun for an
+# implementation) + (a verb of having done something), in either order, or a
+# singular implementation as the subject of a measurement.
+# KNOWN LIMIT: the narrative rules do not read fenced pseudocode, so an outcome in a
+# pseudocode comment (core §5.2 "Every conformant implementation already passes it
+# in", §5.5 "every conformant impl already samples once") is not seen; nor is one
+# broken across a line. Both are in the review's list and leave with its fold.
+_OUTCOME_NOUN = r"(?:implementations|impls|peers|kernels|seats|codecs|artifacts)"
+_OUTCOME_VERB = (r"(?:were\s+measured|measured|drive|drove|already|implement|implemented|produced"
+                 r"|passed|failed|scored|built|agreed|ship|shipped|censused|diverged|raised|emit"
+                 r"|answered|guessing|independently\s+read|read\s+the)")
+_IMPL_SINGULAR = r"(?:implementation|impl|codec|artifact)"
+PEER_OUTCOME_RE = re.compile(
+    rf"\b{_OUTCOME_N}(?:\s+of\s+(?:the\s+)?{_OUTCOME_N})?\s+{_OUTCOME_ADJ}{_OUTCOME_NOUN}"
+    rf"\s+(?:were\s+|have\s+|all\s+|each\s+)?{_OUTCOME_VERB}\b"
+    r"|\b(\w+)\s+of\s+\1\s+(?:live\s+)?(?:peers|implementations)\b"
+    r"|\b\d+/\d+\s+(?:reference\s+|live\s+)?(?:peers|implementations)\b"
+    rf"|\b(?:adopted|reproduced|measured|found)\s+by\s+{_OUTCOME_N}(?:\s+{_OUTCOME_N})?\s+{_OUTCOME_ADJ}{_OUTCOME_NOUN}\b"
+    r"|\bindependent\s+implementations\s+(?:diverged|propagate|read|raised)\b"
+    r"|\bwas\s+measured\s+and\s+fixed\b|\*\*Measured:\*\*"
+    rf"|\b(?:an|one|no\s+current|every\s+conformant)\s+{_IMPL_SINGULAR}\s+"
+    r"(?:was\s+measured|were\s+measured|exhibits|already)\b"
+    rf"|\b(?:in|by)\s+(?:one|every)\s+{_IMPL_SINGULAR}\b"
+    r"|\bin\s+shipped\s+implementations\b"
+    r"|\bimplementations\s+did\s+not\s+err\b",
+    re.IGNORECASE)
+
+
+# A SEAT `impl-team-ref` DOES NOT LIST. That rule's alternation is the seats
+# whose names reached normative text first; `entity-system-conformance` reached
+# the core twice (§1.2, §1.11) and `entity-core-formalization`, the oracle's
+# name and Go source paths reached it too, none listed. Promoting them into
+# `impl-team-ref` would gate both corpora red on debt already scheduled for
+# removal, and widening a baseline to absorb it is the move the ratchet forbids.
+# So: a WARN rule, enumerated by repository (a generic `entity-core-*` also
+# matches protocol labels such as `entity-core-plain`), promoted to error when
+# the cleanup that removes the existing ones folds. Inline code is NOT stripped:
+# a source path is usually written as code, and it is still a source path.
+SEAT_REPO_RE = re.compile(
+    r"\bentity-system-(?:conformance|architecture|arch-tools|generator|hosting|content|papers)\b"
+    r"|\bentity-core-formalization\b|\bentity-apps\b|\bprotocol-generator\b|\bmeta-tools\b"
+    r"|\bvalidate-peer\b|\bGo/Rust/Python\b|\b(?:Go|Rust|Python)'s\s+(?:deferred|model|implementation|peer)\b|\b[\w/]+\.(?:go|rs)(?::\w+)?\b")
+
+
+def seat_repo_ref(line: str) -> bool:
+    if impl_team_hit(line):
+        return False            # already an error under impl-team-ref; one finding, not two
+    return bool(SEAT_REPO_RE.search(DOC_NAME_RE.sub(" ", line)))
+
+
+def peer_outcome_count(line: str) -> bool:
+    return bool(PEER_OUTCOME_RE.search(re.sub(r"`[^`\n]*`", "", line)))
 
 
 def peer_path_unslashed(line: str) -> bool:
@@ -1143,6 +1221,10 @@ def analyze(path: Path, text: str) -> List[Finding]:
             findings.append(Finding("discipline-letter-ref", ln1, ln.strip()[:90]))
         if edit_residue(ln):
             findings.append(Finding("edit-residue", ln1, ln.strip()[:90]))
+        if peer_outcome_count(ln):
+            findings.append(Finding("peer-outcome-count", ln1, ln.strip()[:90]))
+        if seat_repo_ref(ln):
+            findings.append(Finding("seat-repo-ref", ln1, ln.strip()[:90]))
 
     # --- peer-first paths without `/` (core §1.4) -- inside fences too ---
     for i, ln in enumerate(lines):
@@ -1167,7 +1249,9 @@ def analyze(path: Path, text: str) -> List[Finding]:
     # is doing its job — see NARRATIVE_SCORED_CLASSES. Structural rules above
     # are unaffected and still apply to every document.
     if not narrative_rules_apply(path):
-        findings = [f for f in findings if f.rule not in BASELINE_RULES]
+        findings = [f for f in findings
+                    if f.rule not in BASELINE_RULES
+                    and f.rule not in ("peer-outcome-count", "seat-repo-ref")]
 
     # The three published-surface rules are NEW and score only where the scope
     # is the publication declaration. Letting them fire in the default scope
