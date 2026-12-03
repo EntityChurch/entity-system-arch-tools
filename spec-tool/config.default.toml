@@ -307,6 +307,20 @@ informative-doc-revision        = "info"
 # A claimed exemption the gate does not recognise is a different fact from no
 # exemption at all, and is reported as its own rule rather than folded in.
 spec-change-trailer-unknown     = "warn"
+# `hygiene` claims wording-only. A hygiene commit that adds or removes a
+# requirement contradicts its own trailer: error, because no reading of it is
+# legitimate (SPECIFICATION-FORMAT §9.2; arch AUDIT-11-14-c §2, G-2).
+hygiene-trailer-on-normative-change = "error"
+# A hygiene commit that rewrites a normative line without moving the count: may be
+# wording, may be one rule swapped for another. Reported for a reviewer.
+hygiene-trailer-edits-normative-line = "warn"
+# `cohort-finding` changes a rule with no proposal; its rationale lives in the
+# finding, so the commit must cite the ROUTING-* packet that carries it.
+cohort-finding-names-no-finding  = "warn"
+# A held-debt baseline (`meta.total`) rose with no `Baseline-Seeded: <rule> <count>`
+# trailer. The baselines only lower; seeding a new rule is the one exception, and
+# it is claimed (arch AUDIT-11-14-c G-5).
+baseline-grew-undeclared         = "error"
 
 # ============================================================================
 # LEDGER — `spec ledger`. Declared counts in tracking docs vs the directories

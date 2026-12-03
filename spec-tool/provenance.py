@@ -114,6 +114,23 @@ def proposal_names(msg: str) -> List[str]:
 
 TRAILER_RE = re.compile(r"^Spec-Change:\s*(\S+)\s*$", re.MULTILINE)
 
+# A routing packet cited by stem: the home of a cohort finding's rationale.
+ROUTING_NAME_RE = re.compile(r"\bROUTING-\d{4}-\d{2}-\d{2}-[a-z]\b")
+
+# Any normative keyword, SHOULD and MAY included, for the line-level hygiene
+# report. Trigger 2 deliberately counts MUST/SHALL only; a hygiene commit claims
+# NO normative change, so the weaker tiers count against that claim too.
+BROAD_NORMATIVE_RE = re.compile(r"\b(MUST|SHALL|SHOULD|MAY)\b|\[(MUST|SHOULD|MAY)\]")
+
+
+def normative_lines_touched(root: Path, sha: str, path: str) -> int:
+    """Removed lines of `path` in `sha` that carry a normative keyword: the rules
+    a commit rewrote. Counted on the `-` side, so a rule only reworded counts once."""
+    diff = git(root, "show", "--format=", "--unified=0", sha, "--", path) or ""
+    return sum(1 for ln in diff.splitlines()
+               if ln.startswith("-") and not ln.startswith("---")
+               and BROAD_NORMATIVE_RE.search(ln))
+
 
 class Finding:
     __slots__ = ("rule", "commit", "text")
@@ -217,6 +234,54 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
     for path in files:
         why = triggers(root, sha, path)
         if not why:
+            # No trigger: no proposal is owed. A `hygiene` commit still claims
+            # wording-only, and a rule swapped for another nets to zero here,
+            # so the lines it rewrote are reported for a reviewer.
+            if "hygiene" in carved and not named:
+                touched = normative_lines_touched(root, sha, path)
+                if touched:
+                    out.append(Finding(
+                        "hygiene-trailer-edits-normative-line", sha,
+                        "%s: a `hygiene` commit rewrites %d line(s) carrying "
+                        "MUST/SHOULD/MAY, and no count or version moved. This may be "
+                        "wording, or one rule swapped for another. A reviewer "
+                        "confirms which" % (path, touched)))
+            continue
+        token_moved = any(w.startswith("normative tokens") for w in why)
+        # **A carve-out exempts a commit from the proposal obligation. It does
+        # not make the commit's claim about itself true** (SPECIFICATION-FORMAT
+        # §9.2). `hygiene` claims *wording-only*, so a hygiene commit that adds or
+        # removes a requirement contradicts its own trailer. Measured 2026-11-14
+        # (arch AUDIT-11-14-c §2): of five sampled hygiene commits, four moved a
+        # rule; one said "No rule moves" while adding two conformance rows. This
+        # check existed nowhere: the trailer was read as `continue`.
+        if "hygiene" in carved and not named:
+            if token_moved:
+                out.append(Finding(
+                    "hygiene-trailer-on-normative-change", sha,
+                    "%s (%s) declares `Spec-Change: hygiene` (wording-only), and a "
+                    "requirement was added or removed. Name the proposal, or use "
+                    "`cohort-finding` and name the finding" % (path, "; ".join(why))))
+                continue
+            touched = normative_lines_touched(root, sha, path)
+            if touched:
+                out.append(Finding(
+                    "hygiene-trailer-edits-normative-line", sha,
+                    "%s: a `hygiene` commit rewrites %d line(s) carrying MUST/SHOULD/MAY. "
+                    "The count did not move, so this may be wording, or a rule swapped "
+                    "for another. A reviewer confirms which" % (path, touched)))
+            continue
+        # `cohort-finding` legitimately changes a rule without a proposal, so its
+        # rationale must live somewhere else: the finding that caused it. A
+        # cohort-finding commit that cites no routing packet has nowhere for the
+        # rationale to go, which is the failure L1 exists to stop.
+        if "cohort-finding" in carved and not named:
+            if token_moved and not ROUTING_NAME_RE.search(msg):
+                out.append(Finding(
+                    "cohort-finding-names-no-finding", sha,
+                    "%s (%s) declares `Spec-Change: cohort-finding` and cites no "
+                    "ROUTING-* packet. Name the finding the change answers"
+                    % (path, "; ".join(why))))
             continue
         if named or carved:
             continue
@@ -236,7 +301,6 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
         # whatever the document calls itself — so MUSTs cannot be parked in an
         # arch-doc to dodge L1.
         doc_class = _CFG.doc_class(Path(path).stem)
-        token_moved = any(w.startswith("normative tokens") for w in why)
         if doc_class != "canonical-spec" and not token_moved:
             out.append(Finding(
                 "informative-doc-revision", sha,
@@ -282,6 +346,46 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
     return out
 
 
+# G-5 (arch AUDIT-11-14-c): "the baselines only ever LOWER". A held-debt
+# baseline may rise for one legitimate reason, seeding a NEW rule's existing
+# findings, and that reason is claimed in the record, never inferred.
+BASELINE_GLOB = ".spec-baseline*.json"
+SEEDED_RE = re.compile(r"^Baseline-Seeded:\s*\S+.*\b\d+\b", re.MULTILINE)
+
+
+def _baseline_total(text: str) -> Optional[int]:
+    try:
+        meta = json.loads(text).get("meta", {})
+    except (ValueError, AttributeError):
+        return None
+    total = meta.get("total") if isinstance(meta, dict) else None
+    return total if isinstance(total, int) else None
+
+
+def analyze_baselines(root: Path, sha: str) -> List[Finding]:
+    """A held-debt baseline whose `meta.total` rose, in a commit that does not
+    say `Baseline-Seeded: <rule> <count>`. Floors that only rise (declare's
+    `complete_floor`, expiry's `pinned`) have no `meta.total` and are not read."""
+    msg = git(root, "log", "-1", "--format=%B", sha) or ""
+    names = (git(root, "show", "--format=", "--name-only", sha) or "").split()
+    out: List[Finding] = []
+    for path in names:
+        if not Path(path).match(BASELINE_GLOB) or "/" in path:
+            continue
+        old = _baseline_total(git(root, "show", "%s^:%s" % (sha, path)) or "")
+        new = _baseline_total(git(root, "show", "%s:%s" % (sha, path)) or "")
+        if old is None or new is None or new <= old:
+            continue
+        if SEEDED_RE.search(msg):
+            continue
+        out.append(Finding(
+            "baseline-grew-undeclared", sha,
+            "%s held debt %d -> %d, and the commit carries no `Baseline-Seeded: "
+            "<rule> <count>` trailer. A baseline only lowers, except to seed a new "
+            "rule's findings, which is claimed in the record" % (path, old, new)))
+    return out
+
+
 def run_check(root: Path, since: str, as_json: bool,
               proposal_roots: Optional[List[Path]] = None) -> int:
     if git(root, "rev-parse", "--git-dir") is None:
@@ -304,6 +408,7 @@ def run_check(root: Path, since: str, as_json: bool,
     findings: List[Finding] = []
     for sha in shas:
         findings.extend(analyze_commit(root, sha, stems))
+        findings.extend(analyze_baselines(root, sha))
 
     n_error = sum(1 for f in findings if f.severity() == "error")
     n_warn = sum(1 for f in findings if f.severity() == "warn")

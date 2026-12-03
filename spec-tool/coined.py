@@ -28,7 +28,11 @@ word a stopword) that occurs at least --min times in the proposal's prose and
 --landed-root. Code blocks, inline code, ALL-CAPS identifiers and item ids
 (`S-7`, `K-23`) are not prose and are skipped: wire names are the style gate's.
 
-A candidate is *declared* by a line of its own in the proposal:
+A candidate is **defined** if the glossary (`--glossary`) has it as an entry's
+head word or an *Also:* alias, or if it is in the reviewed stoplist of ordinary
+phrases beside this file (`coined-stoplist.txt`). Otherwise it is a finding.
+
+A draft names a term it introduces by a line of its own in the proposal:
 
     **Term:** held group — a gloss saying what it is and why the landed words do not serve
 
@@ -36,17 +40,23 @@ one term per line, the term before the `—`. A declaration matches exactly. The
 line is one line on purpose: a block that ran on would swallow whatever prose
 followed it, and a parse that can swallow prose can blind the gate. Every line is
 still counted as prose. A word that only occurs inside a candidate phrase is
-reported as the phrase, not again on its own. **An undeclared candidate is a
-finding.** The remedy is either to use the landed word, or to declare the term
-and justify it.
+reported as the phrase, not again on its own. **A declaration adopts nothing.** A declared
+term prints as *awaiting acceptance* and still fails the gate: it is adopted when
+the proposal introducing it is accepted and its entry lands in the glossary
+(`PROPOSAL-EVERY-TECHNICAL-TERM-IS-DEFINED-IN-ONE-GLOSSARY-AND-A-NEW-TERM-IS-ADOPTED-ON-ACCEPTANCE-NOT-BY-DECLARING-IT`
+§3.3). Until 2026-11-14 a declaration made the gate green, and `-H` DRAFT 5
+declared four new concepts to pass it (arch AUDIT-11-14-c, G-1). **The cheap move
+is now to drop the word and use the landed one.**
 
 The detector is lexical, so it has false positives — ordinary phrases the landed
-text happens never to use. Declaring one costs a word. Missing a coined concept
-cost eight revisions.
+text happens never to use. Those go in the stoplist, which is one reviewed file
+in this tool, and never in a proposal. A phrase that names a concept never goes
+there. Missing a coined concept cost eight revisions.
 
 EXIT CODES
 
-0 — looked, every candidate declared. 1 — undeclared candidates (with --gate).
+0 — looked, every candidate defined. 1 — a candidate undeclared or awaiting
+acceptance (with --gate).
 2 — could not look: a proposal or a landed root is missing, or the landed roots
 hold no `specs/` or `guides/` text. A 2 scanned nothing and is never a pass.
 """
@@ -125,6 +135,48 @@ def is_declared(candidate: str, terms: Set[str]) -> bool:
     return candidate in terms
 
 
+STOPLIST = Path(__file__).resolve().parent / "coined-stoplist.txt"
+_GLOSS_HEAD = re.compile(r"^###[ \t]+(.+?)[ \t]*$", re.M)
+_GLOSS_ALSO = re.compile(r"^\*Also:\*[ \t]*(.+)$", re.M)
+
+
+def _as_grams(phrase: str) -> Set[str]:
+    """A phrase tokenized as grams() tokenizes prose: the whole, and its pairs."""
+    words = _WORD.findall(phrase.strip().strip("*_`'\"").lower())
+    out: Set[str] = set()
+    if words:
+        out.add(" ".join(words))
+    if len(words) > 2:
+        out.update("%s %s" % (a, b) for a, b in zip(words, words[1:])
+                   if a not in STOPWORDS and b not in STOPWORDS)
+    return out
+
+
+def glossary_terms(paths: Iterable[Path]) -> Set[str]:
+    """The defined set: every entry's head word and every *Also:* alias."""
+    out: Set[str] = set()
+    for p in paths:
+        text = p.read_text(encoding="utf-8")
+        for head in _GLOSS_HEAD.findall(text):
+            for part in head.split("/"):
+                out |= _as_grams(part)
+        for also in _GLOSS_ALSO.findall(text):
+            for part in also.split(","):
+                out |= _as_grams(part)
+    return out
+
+
+def stoplist(path: Path = STOPLIST) -> Set[str]:
+    if not path.exists():
+        return set()
+    out: Set[str] = set()
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if ln:
+            out |= _as_grams(ln)
+    return out
+
+
 def landed_files(roots: Iterable[Path]) -> List[Path]:
     files: List[Path] = []
     for root in roots:
@@ -135,8 +187,11 @@ def landed_files(roots: Iterable[Path]) -> List[Path]:
     return files
 
 
-def scan(proposals: List[Path], roots: List[Path], minimum: int = DEFAULT_MIN) -> Tuple[int, Dict]:
-    missing = [str(p) for p in list(proposals) + list(roots) if not p.exists()]
+def scan(proposals: List[Path], roots: List[Path], minimum: int = DEFAULT_MIN,
+         glossaries: Optional[List[Path]] = None,
+         stop: Optional[Set[str]] = None) -> Tuple[int, Dict]:
+    glossaries = list(glossaries or [])
+    missing = [str(p) for p in list(proposals) + list(roots) + glossaries if not p.exists()]
     if missing:
         return CANNOT_LOOK, {"error": "missing: %s" % ", ".join(missing)}
     files = landed_files(roots)
@@ -146,24 +201,31 @@ def scan(proposals: List[Path], roots: List[Path], minimum: int = DEFAULT_MIN) -
     landed: Counter = collections.Counter()
     for f in files:
         landed.update(grams(f.read_text(encoding="utf-8")))
-    report = {"landed_files": len(files), "minimum": minimum, "proposals": []}
+    defined = glossary_terms(glossaries) | (stoplist() if stop is None else stop)
+    report = {"landed_files": len(files), "minimum": minimum,
+              "glossaries": [str(g) for g in glossaries], "proposals": []}
     undeclared_total = 0
     for p in proposals:
         text = p.read_text(encoding="utf-8")
         terms = declared_terms(text)
         found = grams(text)
         raw = {g: n for g, n in found.items() if n >= minimum and landed[g] == 0}
+        # Phrase words are counted BEFORE the defined set is applied: a word seen
+        # only inside a glossary phrase ("held" in "held group") is that phrase,
+        # and must not resurface on its own once the phrase is defined.
         phrase_words = collections.Counter()
         for g, n in raw.items():
             if " " in g:
                 for w in g.split():
                     phrase_words[w] += n
         cands = sorted(((n, g) for g, n in raw.items()
-                        if " " in g or phrase_words[g] < n),
+                        if g not in defined and (" " in g or phrase_words[g] < n)),
                        key=lambda x: (-x[0], x[1]))
         undeclared = [{"term": g, "count": n} for n, g in cands if not is_declared(g, terms)]
         declared = [{"term": g, "count": n} for n, g in cands if is_declared(g, terms)]
-        undeclared_total += len(undeclared)
+        # A declaration adopts nothing: an awaiting term fails the gate as an
+        # undeclared one does, and is reported apart so the author's intent shows.
+        undeclared_total += len(undeclared) + len(declared)
         report["proposals"].append({"path": str(p), "declared_terms": sorted(terms),
                                     "undeclared": undeclared, "declared": declared})
     return (1 if undeclared_total else 0), report
@@ -176,6 +238,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--landed-root", action="append", type=Path, default=None,
                     help="a repo whose specs/ and guides/ are the landed text (repeatable; "
                          "REQUIRED — the core corpus and the extension corpus are two repos)")
+    ap.add_argument("--glossary", action="append", type=Path, default=None,
+                    help="the glossary whose entries are the defined set (repeatable). "
+                         "Without it only the landed text and the stoplist define a term")
     ap.add_argument("--min", type=int, default=DEFAULT_MIN,
                     help="occurrences in the proposal before a term is a candidate (default %d)"
                          % DEFAULT_MIN)
@@ -190,7 +255,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return CANNOT_LOOK
 
     code, res = scan([p.resolve() for p in args.proposal],
-                     [r.resolve() for r in args.landed_root], args.min)
+                     [r.resolve() for r in args.landed_root], args.min,
+                     [g.resolve() for g in (args.glossary or [])])
     if code == CANNOT_LOOK:
         if args.json:
             print(json.dumps(res, indent=2))
@@ -205,17 +271,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             for u in p["undeclared"]:
                 print(u["term"])
     else:
-        print("landed text: %d file(s); candidate = ≥%d uses here, 0 in landed text"
-              % (res["landed_files"], res["minimum"]))
+        print("landed text: %d file(s); candidate = ≥%d uses here, 0 in landed text, "
+              "not in the glossary or the stoplist" % (res["landed_files"], res["minimum"]))
+        if not res["glossaries"]:
+            print("glossary: NOT READ (pass --glossary) — terms it defines report as findings")
         for p in res["proposals"]:
             print("\n%s" % p["path"])
             print("  declared terms: %s" % (", ".join(p["declared_terms"]) or "(none)"))
             for u in p["undeclared"]:
                 print("  UNDECLARED %4d  %s" % (u["count"], u["term"]))
             for d in p["declared"]:
-                print("  declared   %4d  %s" % (d["count"], d["term"]))
+                print("  AWAITING   %4d  %s   (declared; adopted on acceptance)"
+                      % (d["count"], d["term"]))
         n = sum(len(p["undeclared"]) for p in res["proposals"])
-        print("\n%d undeclared term(s)." % n)
+        w = sum(len(p["declared"]) for p in res["proposals"])
+        print("\n%d undeclared term(s), %d awaiting acceptance." % (n, w))
     return code if args.gate else 0
 
 

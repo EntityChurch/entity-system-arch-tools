@@ -73,15 +73,20 @@ def run():
             "# Proposal\n**Term:** held group — a group this peer binds\n"
             "**Term:** chosen set — the keys a root grants\n"))
         code, res = coined.scan([declared], [landed])
-        check(code == 0, "a multi-line Terms block declares both terms (exit 0)")
+        # G-1: a declaration adopts nothing. Until 2026-11-14 this case asserted
+        # exit 0, which is how -H DRAFT 5 declared four new concepts to go green.
+        check(code == 1, "declared terms still fail the gate: awaiting acceptance (exit 1)")
         check(not res["proposals"][0]["undeclared"], "nothing undeclared")
+        check({d["term"] for d in res["proposals"][0]["declared"]} == {"held group", "chosen set"},
+              "...each is reported as awaiting, apart from the undeclared")
         check(set(res["proposals"][0]["declared_terms"]) == {"held group", "chosen set"},
               "one term per line, the term before the dash")
         listed = write(base, "p/LISTED.md", COINED.replace(
             "# Proposal\n",
             "# Proposal\n**Term:** held group, chosen set — two terms on one line\n"))
         code, res = coined.scan([listed], [landed])
-        check(code == 0, "a comma-separated Term line declares each term (exit 0)")
+        check(code == 1 and not res["proposals"][0]["undeclared"],
+              "a comma-separated Term line declares each term (awaiting, exit 1)")
         check(set(res["proposals"][0]["declared_terms"]) == {"held group", "chosen set"},
               "the list is split, never stored as one term")
         partial = write(base, "p/PARTIAL.md", COINED.replace(
@@ -114,7 +119,24 @@ def run():
         code, res = coined.scan([short], [landed])
         check("group sign" in [u["term"] for u in res["proposals"][0]["undeclared"]],
               "a two-word declaration declares only itself, never a gram beside it")
-        code, res = coined.scan([prop], [landed])
+        print("the defined set: glossary and stoplist")
+        gloss = write(base, "g/GLOSSARY.md",
+            "# Glossary\n\n### held group\n\n*Also:* chosen set, clock seam\n\nA group.\n")
+        code, res = coined.scan([prop], [landed], glossaries=[gloss], stop=set())
+        check(code == 0 and not res["proposals"][0]["undeclared"],
+              "a glossary head word and an Also alias are defined (exit 0)")
+        code, res = coined.scan([declared], [landed], glossaries=[gloss], stop=set())
+        check(code == 0 and not res["proposals"][0]["declared"],
+              "once its entry lands, a declared term is no longer awaiting")
+        code, _ = coined.scan([prop], [landed], glossaries=[base / "g/NOPE.md"])
+        check(code == coined.CANNOT_LOOK, "a missing glossary is could-not-look (2)")
+        code, res = coined.scan([prop], [landed], stop={"held group"})
+        terms = [u["term"] for u in res["proposals"][0]["undeclared"]]
+        check("held group" not in terms and "chosen set" in terms,
+              "a stoplist phrase is defined, and only that phrase")
+        check(coined.STOPLIST.exists(), "the reviewed stoplist ships beside the tool")
+
+        code, res = coined.scan([prop], [landed], stop=set())
         terms = [u["term"] for u in res["proposals"][0]["undeclared"]]
         check("held" not in terms and "group" not in terms,
               "a word seen only inside a coined phrase is reported as the phrase")

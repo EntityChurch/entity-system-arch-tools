@@ -1,0 +1,7 @@
+# coined stoplist — ordinary phrases the landed text happens never to use.
+#
+# One phrase per line; `#` starts a comment. A phrase here is DEFINED for
+# `spec coined`, so this file is reviewed like code: an entry is an ordinary
+# English phrase, never a name for a concept. If removing a line would make a
+# reader ask "what does that mean here?", it does not belong in this file.
+# (arch AUDIT-11-14-c G-1; the glossary proposal §3.3.)

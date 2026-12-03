@@ -13,6 +13,7 @@ reason the routed sketch was corrected before it was built.
 
 Stdlib-only. Beside parity.sh, ledger_selftest, coherence_selftest.
 """
+import json
 import subprocess
 import sys
 import tempfile
@@ -107,10 +108,40 @@ with tempfile.TemporaryDirectory() as tmp:
     print("satisfaction")
     case("naming an existing proposal satisfies it", "1.1", musts(3),
          "spec: land it\n\nPer PROPOSAL-FIXTURE-THING.", R, 0)
-    case("the hygiene carve-out satisfies it", "1.1", musts(4),
+    case("the hygiene carve-out satisfies the proposal rule", "1.1", musts(4),
          "spec: tidy\n\nSpec-Change: hygiene", R, 0)
     case("the cohort-finding carve-out satisfies it", "1.1", musts(5),
-         "spec: fix in place\n\nSpec-Change: cohort-finding", R, 0)
+         "spec: fix in place\n\nSpec-Change: cohort-finding\n\n"
+         "Per ROUTING-2026-11-16-b-entity-system-architecture-x.", R, 0)
+
+    # G-2 (arch AUDIT-11-14-c): a carve-out exempts a commit from the proposal
+    # rule and from nothing else. The case above asserted only that, and the
+    # gate read the trailer as `continue`, so four of five sampled hygiene
+    # commits moved a rule with nothing reporting it.
+    print("a carve-out's claim about itself is checked")
+    H = "hygiene-trailer-on-normative-change"
+    case("hygiene that ADDS a requirement contradicts its trailer", "1.1", musts(9),
+         "spec: tidy\n\nSpec-Change: hygiene", H, 1)
+    case("hygiene that REMOVES a requirement contradicts it too", "1.1", musts(3),
+         "spec: tidy\n\nSpec-Change: hygiene", H, 1)
+    case("hygiene that only rewords prose is clean", "1.1",
+         musts(3) + " Plainer words.", "spec: tidy\n\nSpec-Change: hygiene", H, 0)
+    case("hygiene rewriting a MUST line, count unmoved, is reported for review",
+         "1.1", musts(3).replace("thing 0", "the first thing"),
+         "spec: tidy\n\nSpec-Change: hygiene",
+         "hygiene-trailer-edits-normative-line", 1)
+    case("...and is not the contradiction finding", "1.1",
+         musts(3).replace("the first thing", "thing 0"),
+         "spec: tidy\n\nSpec-Change: hygiene", H, 0)
+    case("hygiene that names a proposal is judged as a proposal fold", "1.1",
+         musts(5), "spec: land\n\nPer PROPOSAL-FIXTURE-THING.\n\nSpec-Change: hygiene",
+         H, 0)
+    C = "cohort-finding-names-no-finding"
+    case("cohort-finding moving a rule with no packet cited is reported", "1.1",
+         musts(6), "spec: fix in place\n\nSpec-Change: cohort-finding", C, 1)
+    case("cohort-finding citing its packet is clean", "1.1", musts(7),
+         "spec: fix\n\nSpec-Change: cohort-finding\n\n"
+         "ROUTING-2026-11-16-b-entity-system-architecture-x", C, 0)
 
     print("the exemption must be real")
     case("a proposal named but absent from disk does NOT satisfy", "1.1",
@@ -248,6 +279,36 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     rc = provenance.run_check(Path(tmp), "HEAD~1", as_json=False)
     ok("a non-repo exits 2, not 0", rc == 2, "got %d" % rc)
+
+print("baselines only lower (G-5)")
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    run("git", "init", "-q", cwd=root)
+    run("git", "config", "user.email", "t@t", cwd=root)
+    run("git", "config", "user.name", "t", cwd=root)
+
+    def bl(total, msg, name=".spec-baseline.json", body=None):
+        (root / name).write_text(body or json.dumps({"meta": {"total": total}, "debt": {}}),
+                                 encoding="utf-8")
+        run("git", "add", "-A", cwd=root)
+        run("git", "commit", "-q", "-m", msg, cwd=root)
+        sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                             capture_output=True, text=True).stdout.strip()
+        return [f for f in provenance.analyze_baselines(root, sha)
+                if f.rule == "baseline-grew-undeclared"]
+
+    bl(10, "seed")
+    ok("a baseline that grew with no trailer fires", len(bl(12, "widen to go green")) == 1)
+    ok("a baseline that lowered is clean", bl(9, "burn down") == [])
+    ok("growth claimed by a Baseline-Seeded trailer is clean",
+       bl(14, "rule: x\n\nBaseline-Seeded: new-rule 5") == [])
+    ok("a trailer with no count does not satisfy it",
+       len(bl(16, "rule: y\n\nBaseline-Seeded: new-rule")) == 1)
+    ok("a named published-narrative baseline is read too",
+       len(bl(3, "x", name=".spec-baseline-published-narrative.json") +
+           bl(4, "widen", name=".spec-baseline-published-narrative.json")) == 1)
+    ok("a floor with no meta.total is not read",
+       bl(0, "floor", name=".spec-declare-baseline.json", body='{"complete_floor": 9}') == [])
 
 print()
 if FAILURES:
