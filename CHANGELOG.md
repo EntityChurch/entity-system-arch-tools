@@ -9,6 +9,35 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 Development lands on `dev`; `master` carries the last release.
 
+### Changed in ways that can break an existing caller
+
+- **`spec register` now also gates row-id uniqueness, and that moves a verdict.** The check was
+  half a gate: it asked whether every design document is reachable *from* the register and never
+  whether a register id is reachable *to* exactly one row. A cited id resolves to the **first**
+  matching row and stops, so a duplicate resolves cleanly and silently to whichever came first —
+  nothing warns and no count moves. On the architecture corpus this lands **red at 13 of 925 row
+  ids**, over an enumerated worklist; that is the same posture as `pins` and `standards` and is not
+  a baseline to widen. New `duplicate_ids` and `row_ids` keys in `--json`, and duplicates print
+  under `--owed` too. **No subcommand, flag or exit code was removed or renamed**, and a corpus
+  whose ids are unique scores exactly as it did before. The check never renumbers: which row of a
+  pair keeps the id depends on what the outside citations meant, so it is a judgment call and not a
+  fix a tool can apply.
+
+### Added
+
+- **`spec frame --core-root PATH` — is every concrete handler frame the handler that owns the
+  access?** Scans the extension corpus and the core corpus together for `check_path_permission(`
+  and `check_caller_path(`, each keyed at its own frame position from one table that is verified
+  against the core definitions on every run. Calls are read from their match offset, so a frame
+  on a continuation line is part of its call. Each site is classed definition · parameterized ·
+  concrete · frameless · prose; concrete, frameless and prose calls are scored (a prose MUST naming
+  the wrong frame states the defect normatively). A
+  concrete frame is legal when it is `system/tree` or the declaring document's own data handler
+  (one explicit table), so an owner-is-runner site is conformant by construction. Prints every
+  site, then `N sites across M documents`. **Exit 2 when the core root is missing, when a keyed
+  function has no definition or no call sites, or when nothing scorable was found** — a vacuous
+  match is never a pass. Not part of `check`, which takes no sibling root.
+
 ## [0.9.0] — 2026-09-21
 
 ### Changed in ways that can break an existing caller

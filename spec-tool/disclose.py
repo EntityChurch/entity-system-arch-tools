@@ -107,6 +107,8 @@ LANDED = re.compile(r"\b(FOLDED|IMPLEMENTED|LANDED)\b")
 STATUS_LINE = re.compile(r"^\*\*Status[:*]", re.I | re.M)
 
 READ_FROM = re.compile(r"\bread\s+from\b", re.I)
+# An explicit declaration that the fold touches no cell of the table.
+NO_CELL = re.compile(r"\*\*\s*No\s+cell\s*:?\s*\*\*", re.I)
 COMMITISH = re.compile(r"\b[0-9a-f]{7,40}\b")
 ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -132,24 +134,41 @@ def header_of(text: str) -> str:
     return "\n".join(lines[:end])
 
 
-def parse_binds_from(s: str) -> Tuple[str, int]:
-    m = re.fullmatch(r"(\d+\.\d+\.\d+)\.(\d+)", s.strip())
+Rev = Tuple[int, int, int, int]
+
+# A four-component revision anywhere in the header. NOT keyed to one release
+# series: the binding line is a point in an ORDER, and every fold after it is in
+# scope whatever its first three components are. Keying on the series the line
+# was drawn in (`0.8.2`) put every post-release fold — `0.8.3.1` onward — out of
+# scope, and the run printed exactly what a clean run prints.
+# A `§` in front makes it a SECTION number — `EXTENSION-NETWORK` §6.5.3.1 has four
+# components too, and ordering it as a revision put three unrelated proposals in
+# scope the first time this ran against the live corpus.
+REVISION = re.compile(r"(?<![\d.§])(?<!§ )(\d+)\.(\d+)\.(\d+)\.(\d+)(?![\d.])")
+
+
+def fmt_rev(r: Rev) -> str:
+    return "%d.%d.%d.%d" % r
+
+
+def parse_binds_from(s: str) -> Rev:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\.(\d+)", s.strip())
     if not m:
         raise ValueError(
             "--binds-from wants a four-component revision like 0.8.2.32, got %r"
             % s)
-    return m.group(1), int(m.group(2))
+    return tuple(int(g) for g in m.groups())  # type: ignore[return-value]
 
 
-def revisions_in(head: str, series: str) -> List[int]:
-    """Fourth components of `<series>.N` named in the header region.
+def revisions_in(head: str) -> List[Rev]:
+    """Four-component revisions named in the header region, as ordered tuples.
 
     The header is where a proposal DECLARES what it folds as. The body cites
     other revisions constantly — what it corrects, what it supersedes — and
     scanning it would put every proposal that mentions a revision in scope.
     """
-    pat = re.compile(r"\b%s\.(\d+)\b" % re.escape(series))
-    return [int(m.group(1)) for m in pat.finditer(head)]
+    return [tuple(int(g) for g in m.groups())  # type: ignore[misc]
+            for m in REVISION.finditer(head)]
 
 
 def disclosure_section(text: str) -> Optional[List[str]]:
@@ -220,9 +239,9 @@ def has_landed(rel: str, head: str) -> bool:
     return "/implemented/" in "/" + rel.replace("\\", "/")
 
 
-def analyze(rel: str, text: str, series: str, floor: int) -> Optional[dict]:
+def analyze(rel: str, text: str, floor: Rev) -> Optional[dict]:
     head = header_of(text)
-    revs = revisions_in(head, series)
+    revs = revisions_in(head)
     if not revs:
         return None
     target = max(revs)
@@ -240,10 +259,10 @@ def analyze(rel: str, text: str, series: str, floor: int) -> Optional[dict]:
     # number alone under-reports by one revision, in the silent direction.
     rec = {
         "file": rel,
-        "revision": "%s.%d" % (series, target),
+        "revision": fmt_rev(target),
         "landed": landed,
         "in_scope": (target > floor) if landed else True,
-        "reason": "landed as %s.%d" % (series, target) if landed
+        "reason": "landed as %s" % fmt_rev(target) if landed
                   else "pending — it lands past the binding line",
         "findings": [],
         "cells": 0,
@@ -271,10 +290,16 @@ def analyze(rel: str, text: str, series: str, floor: int) -> Optional[dict]:
 
     rows = table_rows(section)
     rec["cells"] = len(rows)
-    if not rows:
+    # A fold can touch NO cell of the table — a change on a surface the table
+    # does not enumerate. That is a disclosure, and it must still be SOURCED
+    # (the table had to be read to know it); what it must not be is silent.
+    # An empty section and an explicit, sourced "no cell" are different claims.
+    rec["no_cell"] = bool(NO_CELL.search(body)) and not rows
+    if not rows and not rec["no_cell"]:
         rec["findings"].append(
             ("disclosure-empty",
-             "a `Cell disclosure` section with no cell rows"))
+             "a `Cell disclosure` section with no cell rows and no explicit "
+             "`**No cell:**` statement"))
     for cell, state in rows:
         key = state.lower()
         if key in rec["by_state"]:
@@ -300,7 +325,7 @@ def iter_proposals(root: Path) -> List[Path]:
 def scan(roots: List[Path], binds_from: str = DEFAULT_BINDS_FROM
          ) -> Tuple[int, dict]:
     try:
-        series, floor = parse_binds_from(binds_from)
+        floor = parse_binds_from(binds_from)
     except ValueError as exc:
         return CANNOT_LOOK, {"error": str(exc)}
 
@@ -325,7 +350,7 @@ def scan(roots: List[Path], binds_from: str = DEFAULT_BINDS_FROM
             text = p.read_text(encoding="utf-8", errors="ignore")
         except OSError as exc:
             return CANNOT_LOOK, {"error": "unreadable proposal %s: %s" % (p, exc)}
-        rec = analyze(str(p.relative_to(root)), text, series, floor)
+        rec = analyze(str(p.relative_to(root)), text, floor)
         if rec is not None:
             results.append(rec)
 
@@ -338,7 +363,7 @@ def scan(roots: List[Path], binds_from: str = DEFAULT_BINDS_FROM
 
     return (VIOLATIONS if findings else CLEAN), {
         "roots": [str(r) for r in roots],
-        "binds_from": "%s.%d" % (series, floor),
+        "binds_from": fmt_rev(floor),
         "scanned": len(files),
         "name_a_revision": len(results),
         "in_scope": len(in_scope),

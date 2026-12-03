@@ -25,7 +25,7 @@ as an open question, so it gets re-opened. **A proposal's conclusion reads as
 SETTLED, so it is the last place anyone re-searches** — which means the
 documents with the strongest answers are the ones least likely to be found.
 
-THE RULE
+THE FIRST RULE — is every design document reachable FROM the register?
 
 Every design document is either **cited by a row in the design register** — so
 its conclusion is reachable from the question side — or it **declares that it
@@ -43,6 +43,37 @@ filename, because the register cites `THE-REDUCTION §4.4` rather than
 `EXPLORATION-THE-REDUCTION-MONOTONICITY-IS-THE-PATTERN-...`. Matching on the
 full name reports 0 where the truth is 2 — a count of one spelling is not a
 census of the thing, and this tool would have shipped that number as a finding.
+
+THE SECOND RULE — is every register id reachable TO exactly one row?
+
+The first rule asks whether a document can be found from the question side. It
+says nothing about the other direction, and **that is where this gate was
+silently half a gate for its whole life.** A register row's id is the unit every
+citation in this ecosystem resolves on — a tracker writes `LK-10`, a proposal
+writes `F-16a` — and a reader, human or grep, **finds the first row matching a
+cited id and stops.** So a duplicated id resolves *cleanly and silently* to
+whichever row came first: nothing warns, no count moves, and the register scores
+a clean run while a live citation lands on the wrong answer.
+
+Measured on the architecture corpus 2026-09-28: **15 ids named 30 rows, and 12
+of the 15 were cited from outside the register** — trackers, explorations, a
+proposal and a routed packet. Two of the thirty were minted the day before, by a
+session that took the next free number from the wrong end of a long table.
+
+**The sibling failure was found one day earlier and one file over**: duplicate
+`§` heading ids in `docs/COHORT-OPEN-ITEMS.md`, caught by `sections` once its
+scope reached the internal ledger. Nobody asked the same question of the
+register on the same day, which is the whole reason this lives here as a check
+and not as a sentence in a status document.
+
+**Uniqueness is FILE-WIDE, never per-section.** The citation form is a bare
+`LK-10` with no section qualifier, so a per-section id cannot be resolved by the
+thing that cites it. A register that wants section-scoped ids has to change what
+it asks readers to write first.
+
+**This check does not renumber.** Which row of a duplicated pair keeps the id is
+a judgment call that depends on what the outside citations meant, and renumbering
+the wrong one breaks a live citation to make a gate green.
 
 WHAT IT DELIBERATELY DOES NOT DO
 
@@ -106,6 +137,37 @@ CLASS_PREFIX = re.compile(
     r"|ARCH-RULINGS|ABSORPTION|PLAN|CRITIQUE|SYNTHESIS|WALKTHROUGH)-")
 
 MARKER = re.compile(r"^\s*Design-Conclusions:\s*none\s*$", re.M | re.I)
+
+# A register row's id, as the house style writes one: the first cell of a table
+# row, bolded, optionally struck through when the row is closed.
+#
+#   | **LK-10** | question | answer | source | state |
+#   | ~~**A-17**~~ | ... closed ...
+#
+# Anchored at the start of the line and at the first cell, because an id
+# MENTIONED inside another row's prose is a citation, not a definition — and
+# counting citations as definitions would report every well-cited row as a
+# duplicate of itself. Suffixed ids (`F-16a`, `PR-32c`) are separate ids: the
+# house style uses them for a follow-on question, which is exactly the mechanism
+# a session should reach for instead of reusing a number.
+ROW_ID = re.compile(r"^\|\s*~{0,2}\s*\*\*([A-Z][A-Z0-9]{0,5}-\d+[a-z]?)\*\*")
+
+
+def duplicate_ids(reg_text: str) -> List[dict]:
+    """Ids that name more than one row, with the lines they name.
+
+    Enumerated rather than counted. A count inherits the shape of the search and
+    the shape is invisible in the number — and here the shape is the whole
+    finding: which id, how many rows, and therefore how many outside citations
+    are now resolving to a coin flip.
+    """
+    seen: Dict[str, List[int]] = {}
+    for n, line in enumerate(reg_text.splitlines(), 1):
+        m = ROW_ID.match(line)
+        if m:
+            seen.setdefault(m.group(1), []).append(n)
+    return [{"id": rid, "rows": len(lines), "lines": lines}
+            for rid, lines in sorted(seen.items()) if len(lines) > 1]
 
 # The shortest tail we will accept as a citation. Below this a match is noise —
 # a three-character stem would hit inside unrelated prose and report a false
@@ -262,6 +324,8 @@ def scan(root: Path) -> Tuple[int, dict]:
             continue
         owed.append({"file": rel, "stem": stem})
 
+    dups = duplicate_ids(reg_text)
+
     res = {
         "root": str(root),
         "register": REGISTER,
@@ -269,8 +333,12 @@ def scan(root: Path) -> Tuple[int, dict]:
         "cited": len(cited),
         "declared_none": len(declared),
         "owed": owed,
+        "duplicate_ids": dups,
+        "row_ids": len(set(ROW_ID.match(l).group(1)  # type: ignore[union-attr]
+                           for l in reg_text.splitlines()
+                           if ROW_ID.match(l))),
     }
-    return (VIOLATIONS if owed else CLEAN), res
+    return (VIOLATIONS if (owed or dups) else CLEAN), res
 
 
 def report(res: dict, gate: bool, owed_only: bool) -> None:
@@ -280,6 +348,10 @@ def report(res: dict, gate: bool, owed_only: bool) -> None:
     if owed_only:
         for o in res["owed"]:
             print(o["file"])
+        for d in res.get("duplicate_ids", []):
+            print("%s names %d rows: lines %s"
+                  % (d["id"], d["rows"],
+                     ", ".join(str(n) for n in d["lines"])))
         return
     by_dir: Dict[str, int] = {}
     for o in res["owed"]:
@@ -292,6 +364,20 @@ def report(res: dict, gate: bool, owed_only: bool) -> None:
           % (res["scanned"], res["cited"], res["register"],
              res["declared_none"], len(res["owed"])))
     print("a citation is evidence of ATTENTION, never that the row is correct.")
+
+    dups = res.get("duplicate_ids", [])
+    print("\n%d row id(s) — %d name more than one row."
+          % (res.get("row_ids", 0), len(dups)))
+    if dups:
+        for d in dups:
+            print("  %-10s %d rows at lines %s"
+                  % (d["id"], d["rows"],
+                     ", ".join(str(n) for n in d["lines"])))
+        print("a cited id resolves to the FIRST matching row and stops — a "
+              "duplicate is a wrong answer that looks like a right one.")
+        print("to discharge one: read both rows, see which the outside "
+              "citations meant, and give the OTHER a new id or an `a`/`b` "
+              "suffix. Never renumber blind.")
     if not gate:
         print("reader mode — exits 0. Run with --gate to enforce.")
     print("to discharge one: add a register row pointing at it, or put "

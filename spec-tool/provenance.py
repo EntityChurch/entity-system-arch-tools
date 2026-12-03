@@ -92,6 +92,22 @@ VERSION_RE = re.compile(r"^\*\*Version\*\*\s*:\s*(.*)$")
 # A proposal named anywhere in the commit message. The corpus names them bare
 # (`PROPOSAL-SYSTEM-DEVICE`) as often as by path, so match the stem.
 PROPOSAL_NAME_RE = re.compile(r"\bPROPOSAL-[A-Z0-9][A-Z0-9-]*")
+# A commit body is wrapped prose: a long stem breaks at one of its own hyphens
+# and continues on the next line. Read per line, the name ends at the wrap and
+# resolves to nothing — the gate then reports a correctly-cited fold as citing
+# a proposal that does not exist. Rejoin a hyphen-terminated line onto an
+# upper-case continuation before extracting names.
+_WRAPPED_NAME_RE = re.compile(r"(PROPOSAL-[A-Z0-9-]*-)[ \t]*\n[ \t]*(?=[A-Z0-9])")
+
+
+def proposal_names(msg: str) -> List[str]:
+    joined = msg
+    while True:
+        nxt = _WRAPPED_NAME_RE.sub(r"\1", joined)
+        if nxt == joined:
+            break
+        joined = nxt
+    return PROPOSAL_NAME_RE.findall(joined)
 
 TRAILER_RE = re.compile(r"^Spec-Change:\s*(\S+)\s*$", re.MULTILINE)
 
@@ -187,7 +203,7 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
 
     declared = [m.group(1) for m in TRAILER_RE.finditer(msg)]
     carved = [d for d in declared if d in _CARVE_OUTS]
-    mentioned = PROPOSAL_NAME_RE.findall(msg)
+    mentioned = proposal_names(msg)
     named = [n for n in mentioned if n in stems]
     unresolved = [n for n in mentioned if n not in stems]
 

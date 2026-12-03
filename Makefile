@@ -33,7 +33,7 @@ CORPUS ?= $(CURDIR)
 # knowledge, not tool knowledge -- arch records its own in DISCIPLINE-CHARTER.
 SINCE  ?= HEAD~1
 
-.PHONY: help check check-podman style standards corpus convergence tree render topology config \
+.PHONY: help check check-podman style standards corpus convergence tree render topology config frame \
         parity compile build clean test lint fmt
 
 help:
@@ -49,6 +49,7 @@ help:
 	@echo "  ledger          declared counts in INDEX.md vs the directories they name"
 	@echo "  provenance      L1: a normative spec edit must name a proposal (SINCE=<ref>)"
 	@echo "  pins            commit citations a reader of public master cannot resolve"
+	@echo "  frame CORE=…    §6.3 handler frame at every path-check call site (both corpora)"
 	@echo "readers (informational):"
 	@echo "  convergence     spec rate-of-change + the spec->peers->generators pipeline"
 	@echo "  tree SPEC=…     structural node tree"
@@ -123,6 +124,14 @@ pins:
 sdksync:
 	@$(PYTHON) $(CLI) --corpus $(CORPUS) sdksync
 
+# The handler-frame gate reads TWO trees: the extension corpus (CORPUS) holds
+# the call sites, the core corpus (CORE) holds the definitions it verifies its
+# frame-position table against. CORE unset -> exit 2, never a one-tree pass.
+# Not part of `check` for the same reason: `check` takes no sibling root.
+CORE ?=
+frame:
+	@$(PYTHON) $(CLI) --corpus $(CORPUS) frame $(if $(CORE),--core-root $(CORE),)
+
 # Reader, not a gate: measures how much each spec is still moving, and prints
 # the spec -> core-reference-peers -> generators -> community pipeline with the
 # stages nobody reports yet shown as `unreported` rather than omitted.
@@ -162,7 +171,7 @@ compile:
 		spec-tool/cli.py spec-tool/model.py spec-tool/render.py spec-tool/topology.py \
 		spec-tool/standards.py spec-tool/style.py spec-tool/corpus.py \
 		spec-tool/coherence.py spec-tool/ledger.py spec-tool/provenance.py \
-		spec-tool/pins.py spec-tool/inbound.py \
+		spec-tool/pins.py spec-tool/inbound.py spec-tool/frame.py \
 		spec-tool/convergence.py spec-tool/config.py && echo "✓ spec-tool package compiles"
 
 # --- ADR-0019 Tier-1 verbs (over the tool's OWN code) -----------------------
@@ -199,6 +208,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/declare_selftest.py
 	@$(PYTHON) spec-tool/tests/disclose_selftest.py
 	@$(PYTHON) spec-tool/tests/deps_selftest.py
+	@$(PYTHON) spec-tool/tests/frame_selftest.py
 
 lint: compile
 

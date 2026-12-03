@@ -190,6 +190,42 @@ We will fill this in later.
                     binds_from="0.8.2.23")
     ok("--binds-from moves the line", code == disclose.VIOLATIONS, code)
 
+    # --- the line is a point in an ORDER, not a release series. A fold after
+    #     a release cut numbers 0.8.3.N; keyed on "0.8.2" it scored out of
+    #     scope and the run printed what a clean run prints.
+    code, res = run({"P-831.md": ("corpus", doc(rev="0.8.3.1", disclosure=""))})
+    ok("a fold in the NEXT release series is past the line",
+       code == disclose.VIOLATIONS
+       and codes(result(res, "P-831.md")) == ["disclosure-missing"], res)
+    ok("...and it reports its own revision, not the line's series",
+       result(res, "P-831.md")["revision"] == "0.8.3.1", res)
+    code, res = run({"P-831.md": ("corpus", doc(rev="0.8.3.1"))})
+    ok("...and a disclosed one is clean", code == disclose.CLEAN, res)
+    code, res = run({"P-829.md": ("corpus", doc(rev="0.8.2.9", disclosure=""))},
+                    binds_from="0.8.2.10")
+    ok("the order is numeric, not lexical (.9 < .10)",
+       code == disclose.CLEAN and res["in_scope"] == 0, res)
+    code, res = run({"P-S.md": ("corpus", doc(
+        status="DRAFT — corrects `EXTENSION-NETWORK` §6.5.3.1 and § 7.1.2.4",
+        disclosure=""))})
+    ok("a four-component SECTION number is not a revision",
+       code == disclose.CLEAN and res["name_a_revision"] == 0, res)
+
+    # --- a fold that touches NO cell says so, sourced; an empty section does not
+    NONE = ("## Cell disclosure\n\n**Read from:** `entity-core-keystone` `0d484c2c` "
+            "`2026-09-30` — scope-cell table\n\n**No cell:** the fold changes no "
+            "scope-algebra function.\n")
+    code, res = run({"P-N.md": ("corpus", doc(rev="0.8.3.1", disclosure=NONE))})
+    ok("an explicit, sourced **No cell:** is a disclosure", code == disclose.CLEAN, res)
+    code, res = run({"P-N.md": ("corpus", doc(rev="0.8.3.1",
+                     disclosure=NONE.replace("**Read from:**", "Source:")))})
+    ok("...but an UNSOURCED one is still a finding",
+       codes(result(res, "P-N.md")) == ["disclosure-unsourced"], res)
+    code, res = run({"P-E2.md": ("corpus", doc(rev="0.8.3.1",
+                     disclosure="## Cell disclosure\n\n**Read from:** `x` `0d484c2c` `2026-09-30`\n\n"))})
+    ok("...and a silent empty section is still disclosure-empty",
+       codes(result(res, "P-E2.md")) == ["disclosure-empty"], res)
+
     # --- scope rule 2: a PENDING fold lands past the line, whatever number
     #     its header currently writes. This is the silent half.
     code, res = run({"P-E.md": ("corpus", draft(rev="0.8.2.22",

@@ -210,6 +210,25 @@ with tempfile.TemporaryDirectory() as tmp:
     ok("a correctly-cited fold goes GREEN once its root is searched",
        provenance.analyze_commit(root, sha_sib, stems_both) == [])
 
+    # A stem wrapped at one of its own hyphens across a commit-body line break
+    # is ONE citation. Read per line it ended at the wrap and resolved nowhere.
+    print("wrapped proposal names")
+    (sdir / "PROPOSAL-A-LONG-NAME-THAT-WRAPS-IN-A-COMMIT-BODY.md").write_text("# p", encoding="utf-8")
+    stems_wrap = provenance.proposal_stems([root, sib])
+    ok("a name wrapped at a hyphen is read whole",
+       provenance.proposal_names("fold: PROPOSAL-A-LONG-NAME-\nTHAT-WRAPS-IN-A-COMMIT-BODY. done")
+       == ["PROPOSAL-A-LONG-NAME-THAT-WRAPS-IN-A-COMMIT-BODY"])
+    sha_wrap = commit(root, "3.1", musts(10),
+                      "spec: fold PROPOSAL-A-LONG-NAME-THAT-\nWRAPS-IN-A-COMMIT-BODY")
+    ok("...and a fold citing it wrapped goes GREEN",
+       provenance.analyze_commit(root, sha_wrap, stems_wrap) == [])
+    sha_fake = commit(root, "3.2", musts(11),
+                      "spec: fold PROPOSAL-INVENTED-\nAND-WRAPPED")
+    ok("...while a wrapped INVENTED name still fires",
+       len([f for f in provenance.analyze_commit(root, sha_fake, stems_wrap) if f.rule == R]) == 1)
+    ok("an ordinary line ending in a hyphen is not glued to the next",
+       provenance.proposal_names("see PROPOSAL-X and a-\nB") == ["PROPOSAL-X"])
+
     # The anti-dodge: a commit naming NOTHING is still the L1 finding, whatever
     # roots are searched. Without this, widening resolution could silently
     # disarm the gate it was meant to un-blind.

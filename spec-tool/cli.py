@@ -36,6 +36,7 @@ that reads the one shared model (`model.py`) and the one config
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
     spec pins [--root …|--gate|--json]                     commit citations a public reader cannot resolve
     spec provenance [--since REF|--proposal-root R|--json] L1: normative spec edit needs a proposal
+    spec frame --core-root R [--json]                      §6.3 handler frame: owning handler, every site
     spec check                                             run all three gates (style + standards + coherence)
     spec config [CONFIG.toml]                              print the resolved config
 
@@ -102,6 +103,7 @@ import standards
 import style
 import topology
 import deps
+import frame
 
 # subcommand -> the module main(argv) it delegates to. Args after the
 # subcommand are passed through verbatim, so each command behaves exactly as
@@ -137,6 +139,7 @@ DELEGATES = {
     "pointers": pointers.main,
     "provenance": provenance.main,
     "pins": pins.main,
+    "frame": frame.main,
 }
 
 

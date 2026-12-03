@@ -229,6 +229,58 @@ with tempfile.TemporaryDirectory() as td:
     ok("MIN_STEM keeps a tiny tail from reporting a false clean",
        register.MIN_STEM >= 8)
 
+    print("\nrow ids — a cited id resolves to ONE row or the citation is a "
+          "coin flip")
+    # The negative control first: the gate has to fire on a duplicate at all.
+    dup_reg = (
+        "# REGISTER\n\n"
+        "| **LK-10** | first question | first answer | src | OK |\n"
+        "| **LK-11** | unrelated | answer | src | OK |\n"
+        "| **LK-10** | a DIFFERENT question | other answer | src | OK |\n")
+    dups = register.duplicate_ids(dup_reg)
+    ok("a duplicated id is reported, with every line it names",
+       len(dups) == 1 and dups[0]["id"] == "LK-10"
+       and dups[0]["lines"] == [3, 5], "dups=%r" % dups)
+    ok("an id used once is not reported",
+       all(d["id"] != "LK-11" for d in dups), "dups=%r" % dups)
+
+    # The positive control: a clean register must not be graded red, or the
+    # check is a counter of table rows rather than a finding.
+    ok("a register whose ids are unique reports nothing",
+       register.duplicate_ids(
+           "# R\n\n| **A-1** | q | a |\n| **A-2** | q | a |\n") == [])
+
+    print("  a suffixed id is a SEPARATE id — that is the mechanism to reach "
+          "for instead of reusing a number")
+    ok("F-16 and F-16a do not collide",
+       register.duplicate_ids(
+           "| **F-16** | q | a |\n| **F-16a** | q | a |\n") == [])
+
+    print("  an id MENTIONED in another row is a citation, not a definition")
+    ok("a well-cited row is not a duplicate of itself",
+       register.duplicate_ids(
+           "| **LK-10** | q | a |\n"
+           "| **LK-12** | see `LK-10` and **LK-10** again | a |\n") == [])
+
+    print("  a closed row keeps its id and still has to be unique")
+    ok("strikethrough does not hide a row from the check",
+       [d["id"] for d in register.duplicate_ids(
+           "| ~~**A-17**~~ | closed | a |\n| **A-17** | reused | a |\n")]
+       == ["A-17"])
+
+    print("  and the whole-scan contract")
+    root = build(
+        tmp / "g", dup_reg,
+        {"docs/proposals/active/PROPOSAL-NO-CONCLUSION.md":
+         "# p\n\nDesign-Conclusions: none\n"})
+    code, res = register.scan(root)
+    ok("a duplicate id alone makes the run a finding, not a pass",
+       code == register.VIOLATIONS and len(res["duplicate_ids"]) == 1,
+       "code=%r dups=%r" % (code, res.get("duplicate_ids")))
+    ok("and it is reported SEPARATELY from the coverage worklist",
+       res["owed"] == [] and res["row_ids"] == 2,
+       "owed=%r row_ids=%r" % (res["owed"], res.get("row_ids")))
+
 print()
 if FAILURES:
     print("FAILED: %d" % len(FAILURES))
