@@ -209,6 +209,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/disclose_selftest.py
 	@$(PYTHON) spec-tool/tests/deps_selftest.py
 	@$(PYTHON) spec-tool/tests/frame_selftest.py
+	@$(PYTHON) spec-tool/tests/coined_selftest.py
 
 lint: compile
 

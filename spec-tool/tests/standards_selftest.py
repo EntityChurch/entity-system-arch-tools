@@ -870,6 +870,27 @@ p_case("edit_residue_is_never_baseline_eligible",
 p_case("published_scope_runs_edit_residue",
        "edit-residue" in standards.SCOPE_RULES["published-narrative"])
 
+# (D) THE DISCLOSURE'S PROVENANCE LINE. GUIDE-CONFORMANCE §5.3a requires a
+#     fold's `Cell disclosure` to open with `**Read from:**` naming the anchor's
+#     repository, and `impl-team-ref` flagged that line on every fold, so the two
+#     gates contradicted each other. Exempt: that line, in that section. Not
+#     exempt: the same line anywhere else, or a seat named elsewhere in the section.
+_RF = "**Read from:** `entity-core-keystone` `7799b403` `2026-10-18` — scope-cell table summary"
+def _team_lines(text):
+    return [f.line for f in _pub(text, "impl-team-ref")]
+r_case("impl_team_ref_exempts_read_from_in_cell_disclosure",
+       _team_lines("# P\n\n## Cell disclosure\n\n" + _RF) == [])
+r_case("impl_team_ref_exempts_read_from_in_numbered_disclosure",
+       _team_lines("# P\n\n## 7. Cell disclosure\n\n" + _RF) == [])
+r_case("impl_team_ref_still_fires_on_read_from_outside_disclosure",
+       _team_lines("# P\n\n## §6 The test\n\n" + _RF) == [5])
+r_case("impl_team_ref_still_fires_on_other_lines_in_disclosure",
+       _team_lines("# P\n\n## Cell disclosure\n\n" + _RF
+                   + "\n\nMeasured at `entity-core-go`.") == [7])
+r_case("impl_team_ref_exemption_ends_at_next_section",
+       _team_lines("# P\n\n## Cell disclosure\n\n" + _RF
+                   + "\n\n## Amendment log\n\n" + _RF) == [9])
+
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s):")
     for f in FAILURES:

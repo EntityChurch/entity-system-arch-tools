@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""spec coined — does a proposal introduce vocabulary the landed text does not have?
+
+    spec coined PROPOSAL.md --landed-root ../entity-core-protocol --landed-root .
+    spec coined PROPOSAL.md ... --gate        # 0 clean · 1 undeclared terms · 2 could-not-look
+    spec coined PROPOSAL.md ... --owed        # the undeclared terms, one per line
+    spec coined PROPOSAL.md ... --json
+
+WHY THIS EXISTS
+
+The post-0.8.3.25 session proposal grew from 35 KB to 263 KB in eleven revisions.
+Every revision from 4 to 10 built a mechanism around one rule that should not have
+existed, and each mechanism arrived with a name the protocol never had: *the chosen
+set*, *a chosen party*, *the held group*, *the clock seam*, *a stranger*, *a named
+key*, *a free identity*, *a withdrawer*, *pre-threshold*. Every one of those names
+was a new concept entering a core proposal, and no review asked why the concept
+was needed, because nothing showed that it was new. Prose review reads coined
+words as if they were the protocol's own.
+
+A new term is a claim that the landed model cannot express something. That claim
+must be visible, and the author must make it on purpose.
+
+WHAT IT REPORTS
+
+A *candidate* is a word (longer than three letters) or a two-word phrase (neither
+word a stopword) that occurs at least --min times in the proposal's prose and
+**nowhere** in the landed text — every `specs/` and `guides/` tree under each
+--landed-root. Code blocks, inline code, ALL-CAPS identifiers and item ids
+(`S-7`, `K-23`) are not prose and are skipped: wire names are the style gate's.
+
+A candidate is *declared* by a line of its own in the proposal:
+
+    **Term:** held group — a gloss saying what it is and why the landed words do not serve
+
+one term per line, the term before the `—`. A declaration matches exactly. The
+line is one line on purpose: a block that ran on would swallow whatever prose
+followed it, and a parse that can swallow prose can blind the gate. Every line is
+still counted as prose. A word that only occurs inside a candidate phrase is
+reported as the phrase, not again on its own. **An undeclared candidate is a
+finding.** The remedy is either to use the landed word, or to declare the term
+and justify it.
+
+The detector is lexical, so it has false positives — ordinary phrases the landed
+text happens never to use. Declaring one costs a word. Missing a coined concept
+cost eight revisions.
+
+EXIT CODES
+
+0 — looked, every candidate declared. 1 — undeclared candidates (with --gate).
+2 — could not look: a proposal or a landed root is missing, or the landed roots
+hold no `specs/` or `guides/` text. A 2 scanned nothing and is never a pass.
+"""
+
+import argparse
+import collections
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Counter, Dict, Iterable, List, Optional, Set, Tuple
+
+CANNOT_LOOK = 2
+DEFAULT_MIN = 4
+LANDED_DIRS = ("specs", "guides")
+
+STOPWORDS = set("""
+a an the of to in on at by for from with and or not no is are be been being was were it its this that
+these those as if then than so but each every any all one two which who whom whose what when where how
+their there here has have had do does did can may must shall should will would only also never ever more
+most less own same other another into onto out over under before after once both either neither per via
+up i we you he she they them our us his her itself themselves such some none nor yet still just very
+""".split())
+
+_FENCE = re.compile(r"```.*?```", re.S)
+_INLINE = re.compile(r"`[^`\n]*`")
+_CAPS_ID = re.compile(r"\b[A-Z]{2,}[A-Z0-9_-]*\b")
+_ITEM_ID = re.compile(r"\b[A-Za-z]{1,3}-\d+[a-z]?\b")
+_SENTENCE = re.compile(r"[.;:!?()\[\]|*_\"—–,/]")
+_WORD = re.compile(r"[a-z][a-z-]*[a-z]")
+_TERM_LINE = re.compile(r"^[ \t]*\*\*Terms?:?\*\*:?[ \t]*(.+)$", re.M)
+
+
+def prose(text: str) -> str:
+    text = _FENCE.sub(" ", text)
+    text = _INLINE.sub(" ", text)
+    text = _CAPS_ID.sub(" ", text)
+    text = _ITEM_ID.sub(" ", text)
+    return text.lower()
+
+
+def grams(text: str) -> Counter:
+    out: Counter = collections.Counter()
+    for chunk in _SENTENCE.split(prose(text)):
+        words = _WORD.findall(chunk)
+        out.update(w for w in words if w not in STOPWORDS and len(w) > 3)
+        out.update("%s %s" % (a, b) for a, b in zip(words, words[1:])
+                   if a not in STOPWORDS and b not in STOPWORDS)
+    return out
+
+
+def declared_terms(text: str) -> Set[str]:
+    terms: Set[str] = set()
+    for line in _TERM_LINE.findall(text):
+        # A line may declare several terms, comma-separated, before the dash. Stored
+        # unsplit, "holds, bends, breaks" matched none of its three words, while the
+        # report joined declared terms with ", " and so printed it as three declared.
+        for part in line.split("—")[0].split(","):
+            term = part.strip().strip("*_`'\"").strip().lower()
+            # Tokenize as grams() does. Its word pattern drops one-letter words, so the
+            # prose "runs a session" yields the gram "runs session", and a declaration
+            # kept verbatim could never match it — a term that cannot be declared.
+            term = " ".join(_WORD.findall(term))
+            if term:
+                terms.add(term)
+    return terms
+
+
+def is_declared(candidate: str, terms: Set[str]) -> bool:
+    return candidate in terms
+
+
+def landed_files(roots: Iterable[Path]) -> List[Path]:
+    files: List[Path] = []
+    for root in roots:
+        for d in LANDED_DIRS:
+            base = root / d
+            if base.is_dir():
+                files.extend(sorted(base.rglob("*.md")))
+    return files
+
+
+def scan(proposals: List[Path], roots: List[Path], minimum: int = DEFAULT_MIN) -> Tuple[int, Dict]:
+    missing = [str(p) for p in list(proposals) + list(roots) if not p.exists()]
+    if missing:
+        return CANNOT_LOOK, {"error": "missing: %s" % ", ".join(missing)}
+    files = landed_files(roots)
+    if not files:
+        return CANNOT_LOOK, {"error": "no specs/ or guides/ markdown under %s"
+                             % ", ".join(str(r) for r in roots)}
+    landed: Counter = collections.Counter()
+    for f in files:
+        landed.update(grams(f.read_text(encoding="utf-8")))
+    report = {"landed_files": len(files), "minimum": minimum, "proposals": []}
+    undeclared_total = 0
+    for p in proposals:
+        text = p.read_text(encoding="utf-8")
+        terms = declared_terms(text)
+        found = grams(text)
+        raw = {g: n for g, n in found.items() if n >= minimum and landed[g] == 0}
+        phrase_words = collections.Counter()
+        for g, n in raw.items():
+            if " " in g:
+                for w in g.split():
+                    phrase_words[w] += n
+        cands = sorted(((n, g) for g, n in raw.items()
+                        if " " in g or phrase_words[g] < n),
+                       key=lambda x: (-x[0], x[1]))
+        undeclared = [{"term": g, "count": n} for n, g in cands if not is_declared(g, terms)]
+        declared = [{"term": g, "count": n} for n, g in cands if is_declared(g, terms)]
+        undeclared_total += len(undeclared)
+        report["proposals"].append({"path": str(p), "declared_terms": sorted(terms),
+                                    "undeclared": undeclared, "declared": declared})
+    return (1 if undeclared_total else 0), report
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("proposal", nargs="+", type=Path, help="proposal file(s) to read")
+    ap.add_argument("--landed-root", action="append", type=Path, default=None,
+                    help="a repo whose specs/ and guides/ are the landed text (repeatable; "
+                         "REQUIRED — the core corpus and the extension corpus are two repos)")
+    ap.add_argument("--min", type=int, default=DEFAULT_MIN,
+                    help="occurrences in the proposal before a term is a candidate (default %d)"
+                         % DEFAULT_MIN)
+    ap.add_argument("--gate", action="store_true", help="exit 1 on an undeclared term")
+    ap.add_argument("--owed", action="store_true", help="print undeclared terms, one per line")
+    ap.add_argument("--json", action="store_true", help="emit JSON")
+    args = ap.parse_args(argv)
+
+    if not args.landed_root:
+        print("spec coined: COULD NOT LOOK — pass --landed-root for every corpus the proposal "
+              "builds on (both the core and the extension corpus)", file=sys.stderr)
+        return CANNOT_LOOK
+
+    code, res = scan([p.resolve() for p in args.proposal],
+                     [r.resolve() for r in args.landed_root], args.min)
+    if code == CANNOT_LOOK:
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print("spec coined: COULD NOT LOOK — %s" % res["error"], file=sys.stderr)
+        return CANNOT_LOOK
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+    elif args.owed:
+        for p in res["proposals"]:
+            for u in p["undeclared"]:
+                print(u["term"])
+    else:
+        print("landed text: %d file(s); candidate = ≥%d uses here, 0 in landed text"
+              % (res["landed_files"], res["minimum"]))
+        for p in res["proposals"]:
+            print("\n%s" % p["path"])
+            print("  declared terms: %s" % (", ".join(p["declared_terms"]) or "(none)"))
+            for u in p["undeclared"]:
+                print("  UNDECLARED %4d  %s" % (u["count"], u["term"]))
+            for d in p["declared"]:
+                print("  declared   %4d  %s" % (d["count"], d["term"]))
+        n = sum(len(p["undeclared"]) for p in res["proposals"])
+        print("\n%d undeclared term(s)." % n)
+    return code if args.gate else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

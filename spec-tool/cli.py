@@ -32,6 +32,7 @@ that reads the one shared model (`model.py`) and the one config
     spec disclose [--peer-root P|--gate|--owed|--json]      §5.3a: does a core fold name the cells it crosses
     spec census [--doc …|--drift|--gaps|--json]            normative surface vs the cohort's own citations
     spec vocab  [--prefix …|--owed|--gate|--json]          app-tier TYPE VOCABULARY: does the field converge?
+    spec coined PROPOSAL --landed-root … [--gate|--owed]  a proposal's words the landed text never uses: declare or drop
     spec sdksync [--root …|--json|--unpinned|--update]      SDK restatements vs their sources
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
     spec pins [--root …|--gate|--json]                     commit citations a public reader cannot resolve
@@ -80,6 +81,7 @@ import corpus
 import coverage
 import census
 import vocab
+import coined
 import charter
 import guidance
 import roster
@@ -122,6 +124,7 @@ DELEGATES = {
     "coverage": coverage.main,
     "census": census.main,
     "vocab": vocab.main,
+    "coined": coined.main,
     "charter": charter.main,
     "guidance": guidance.main,
     "roster": roster.main,

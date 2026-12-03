@@ -220,6 +220,12 @@ with tempfile.TemporaryDirectory() as tmp:
        == ["PROPOSAL-A-LONG-NAME-THAT-WRAPS-IN-A-COMMIT-BODY"])
     sha_wrap = commit(root, "3.1", musts(10),
                       "spec: fold PROPOSAL-A-LONG-NAME-THAT-\nWRAPS-IN-A-COMMIT-BODY")
+    ok("a dotted version inside a stem is part of the name",
+       provenance.proposal_names("fold: PROPOSAL-POST-0.8.3.25-A-SESSION, revision 15.")
+       == ["PROPOSAL-POST-0.8.3.25-A-SESSION"])
+    ok("...wrapped after the version too",
+       provenance.proposal_names("fold: PROPOSAL-POST-0.8.3.25-A-\nSESSION done")
+       == ["PROPOSAL-POST-0.8.3.25-A-SESSION"])
     ok("...and a fold citing it wrapped goes GREEN",
        provenance.analyze_commit(root, sha_wrap, stems_wrap) == [])
     sha_fake = commit(root, "3.2", musts(11),

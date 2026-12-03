@@ -237,6 +237,15 @@ def impl_team_hit(line: str) -> bool:
 
 DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
+# GUIDE-CONFORMANCE §5.3a REQUIRES a fold's `Cell disclosure` to open with a
+# `**Read from:**` line naming the anchor's repository, commit and date. That
+# line is the provenance the disclosure is checked against (`spec disclose`),
+# so `impl-team-ref` exempts it -- that line, inside that section, and nothing
+# else. Without the exemption the two gates contradict each other on every fold.
+SECTION_HEADING_RE = re.compile(r"^#{2,6}\s+(.*)$")
+DISCLOSURE_TITLE_RE = re.compile(r"^\s*(?:\d+[.)]?\s*)?cell\s+disclosure\b", re.I)
+READ_FROM_LINE_RE = re.compile(r"^\s*\*\*Read from:\*\*")
+
 # ---- the three published-surface leak rules ---------------------------------
 # A published document is addressed to a reader outside this ecosystem. These
 # three catch the material that is meaningless or private to them.
@@ -1075,6 +1084,7 @@ def analyze(path: Path, text: str) -> List[Finding]:
 
     # --- body cruft (skip fenced code blocks) ---
     in_fence = False
+    in_disclosure = False
     for i, ln in enumerate(lines):
         if ln.lstrip().startswith("```"):
             in_fence = not in_fence
@@ -1082,9 +1092,12 @@ def analyze(path: Path, text: str) -> List[Finding]:
         if in_fence:
             continue
         ln1 = i + 1
+        h = SECTION_HEADING_RE.match(ln)
+        if h:
+            in_disclosure = bool(DISCLOSURE_TITLE_RE.match(h.group(1)))
         if DATE_RE.search(ln):
             findings.append(Finding("date-in-body", ln1, ln.strip()[:90]))
-        if impl_team_hit(ln):
+        if impl_team_hit(ln) and not (in_disclosure and READ_FROM_LINE_RE.match(ln)):
             findings.append(Finding("impl-team-ref", ln1, ln.strip()[:90]))
         if PROPOSAL_RE.search(ln):
             findings.append(Finding("proposal-citation", ln1, ln.strip()[:90]))

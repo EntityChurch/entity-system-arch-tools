@@ -91,13 +91,16 @@ VERSION_RE = re.compile(r"^\*\*Version\*\*\s*:\s*(.*)$")
 
 # A proposal named anywhere in the commit message. The corpus names them bare
 # (`PROPOSAL-SYSTEM-DEVICE`) as often as by path, so match the stem.
-PROPOSAL_NAME_RE = re.compile(r"\bPROPOSAL-[A-Z0-9][A-Z0-9-]*")
+# A stem may carry a dotted version (`PROPOSAL-POST-0.8.3.25-A-...`): a dot
+# between digits is part of the name. Cut at the first dot, the name resolves
+# to nothing and a correctly-cited fold reads as citing a missing proposal.
+PROPOSAL_NAME_RE = re.compile(r"\bPROPOSAL-[A-Z0-9](?:[A-Z0-9-]|(?<=[0-9])\.(?=[0-9]))*")
 # A commit body is wrapped prose: a long stem breaks at one of its own hyphens
 # and continues on the next line. Read per line, the name ends at the wrap and
 # resolves to nothing — the gate then reports a correctly-cited fold as citing
 # a proposal that does not exist. Rejoin a hyphen-terminated line onto an
 # upper-case continuation before extracting names.
-_WRAPPED_NAME_RE = re.compile(r"(PROPOSAL-[A-Z0-9-]*-)[ \t]*\n[ \t]*(?=[A-Z0-9])")
+_WRAPPED_NAME_RE = re.compile(r"(PROPOSAL-(?:[A-Z0-9-]|(?<=[0-9])\.(?=[0-9]))*-)[ \t]*\n[ \t]*(?=[A-Z0-9])")
 
 
 def proposal_names(msg: str) -> List[str]:
