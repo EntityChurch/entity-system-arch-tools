@@ -56,6 +56,10 @@ print("pointers gate")
 check(preflight.needs_pointers({"spec": ["specs/ENTITY-CORE-PROTOCOL.md"]}), "a spec edit runs pointers")
 check(preflight.needs_pointers({"guide": ["guides/G.md"]}), "a guide edit runs pointers")
 check(not preflight.needs_pointers({"internal": ["docs/status/X.md"]}), "an internal edit does not")
+_runs = preflight.pointer_runs(Path("/a"), Path("/c"))
+check([r[2] for r in _runs] == [Path("/a"), Path("/c")], "pointers runs from BOTH roots: each corpus keeps its own map")
+check(_runs[0][1][-2:] == ["/c", "--gate"] and _runs[1][1][-2:] == ["/a", "--gate"],
+      "each run reaches the other corpus, gated (the core's 41 pins were read by no gate)")
 
 print("tracking gates")
 import tempfile  # noqa: E402

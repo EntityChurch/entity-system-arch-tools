@@ -247,6 +247,16 @@ def needs_pointers(by: Dict[str, List[str]]) -> bool:
     return "spec" in by or "guide" in by
 
 
+def pointer_runs(arch: Path, core: Path) -> List[Tuple[str, List[str], Path]]:
+    """The pointers gate from EACH corpus root: each repo keeps its own pointer map over its own documents.
+
+    Run from arch alone, the gate read arch's map and arch's documents; the core's own map (41 pins over 13
+    documents, last re-taken 12-03) was read by no gate, and 0.8.4.8 to 0.8.4.20 moved eleven of its
+    authorities with every preflight green (found 2026-12-21)."""
+    return [("pointers (arch's map, both corpora)", ["pointers", "--namespace-root", str(core), "--gate"], arch),
+            ("pointers (core's map, both corpora)", ["pointers", "--namespace-root", str(arch), "--gate"], core)]
+
+
 TIER0 = ("AGENTS.md", "AGENTS-STANDARD.md", "CLAUDE.md")
 
 
@@ -347,10 +357,11 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
     if "spec" in by or "guide" in by:
         worst = max(worst, run_gate("check (%s)" % other.name, ["check"], root, {"SPEC_CORPUS": str(other)}))
     if needs_pointers(by):
-        # A declared pointer's authority can live in EITHER corpus, and the map lives in arch: a core fold that
+        # A declared pointer's authority can live in EITHER corpus, and each corpus keeps its own map: a core fold that
         # moved a span another document restates passed this preflight green (0.8.3.39, 2026-11-27).
-        worst = max(worst, run_gate("pointers (both corpora)",
-                                    ["pointers", "--namespace-root", str(core), "--gate"], arch))
+        # And the core keeps a map too: see pointer_runs.
+        for label, args, cwd in pointer_runs(arch, core):
+            worst = max(worst, run_gate(label, args, cwd))
     if "spec" in by:
         since = (a.commit + "^") if a.commit else (a.base or "HEAD")
         worst = max(worst, run_gate("provenance (proposals in %s)" % other.name,

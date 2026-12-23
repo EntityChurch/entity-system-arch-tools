@@ -56,6 +56,17 @@ WHAT IT CHECKS (each is a finding under --gate)
                       `| A-28e-1, A-28e-2 | … | superseded |` and carried the
                       second as open — 13 asks at go, already answered or
                       withdrawn, that the next packet would have asked about.
+  expired-deferral    an active core proposal that says a row is *for fold at the
+                      next cut*, where `ENTITY-CORE-PROTOCOL`'s `**Version**:`
+                      header has moved on a later day than the amendment saying
+                      it, and no fold record follows it in the document. The cut
+                      it waited for happened, so the deferral is a build-state
+                      claim that expired (L9). Fold the rows, or say what they
+                      wait on now. `-C`'s wording rows 57-68 waited through five
+                      cuts this way (arch 12-21), each read as on its way.
+
+  The cut history is read with `git log` in the repo holding the core spec. A
+  repo whose history cannot be read is reported as not measured, never as clean.
 
   REVIEW, never gated until its noise is measured: --dups. Two live items, under
   different ids, sharing a strong key (a hyphenated check id, a three-part snake
@@ -71,6 +82,7 @@ EXIT CODES
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -474,6 +486,109 @@ def duplicates(items: List[Item]) -> List[dict]:
 
 
 # ---------------------------------------------------------------------- scan
+CORE_SPEC = "specs/ENTITY-CORE-PROTOCOL.md"
+DEFER = re.compile(r"for fold\**,? at the next (?:core )?cut", re.I)
+FOLD_RECORD = re.compile(r"^#{2,4}\s.*\b(?:fold record|folded)\b", re.I)
+DATED = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def _git(root: Path, *args: str) -> Optional[str]:
+    try:
+        out = subprocess.run(["git", "-C", str(root)] + list(args),
+                             capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def core_cuts(root: Path) -> Optional[List[Tuple[int, str, str]]]:
+    """(commit time, day, short sha) for each commit that moved the core spec's
+    `**Version**:` header, newest first. None when the history cannot be read."""
+    out = _git(root, "log", "--format=%ct %cs %h", "-G", r"^\*\*Version\*\*:",
+               "--", CORE_SPEC)
+    if out is None:
+        return None
+    cuts = []
+    for l in out.splitlines():
+        parts = l.split(" ")
+        if len(parts) == 3 and parts[0].isdigit():
+            cuts.append((int(parts[0]), parts[1], parts[2]))
+    return cuts
+
+
+def added_at(root: Path, path: Path, text: str) -> Optional[int]:
+    """The commit time of the first commit that added this exact line, if git
+    finds it. A same-day cut after the deferral is then counted, which a date
+    in a heading cannot do (-C Am. 5 was written at 08:24 on 12-09, and two
+    cuts landed that afternoon)."""
+    needle = text.strip()
+    if len(needle) < 12:
+        return None
+    out = _git(root, "log", "--reverse", "--format=%ct", "-S", needle, "--",
+               str(path.relative_to(root)))
+    if not out:
+        return None
+    first = out.split("\n", 1)[0].strip()
+    return int(first) if first.isdigit() else None
+
+
+def deferrals_in(text: str) -> List[Tuple[int, Optional[str], str]]:
+    """(line, the date it was written) for each *for fold at the next cut* that
+    no later fold record discharges. A deferral takes the date of the nearest
+    dated heading above it, else the Status line's first date. A fold record
+    discharges what precedes it in the document, never by date: two amendments
+    of one day sit either side of one fold record (-C §10, §11)."""
+    status_date = None
+    pending: List[Tuple[int, Optional[str], str]] = []
+    date, in_record = None, False
+    for n, line in enumerate(text.split("\n"), 1):
+        if status_date is None and line.startswith("**Status"):
+            m = DATED.search(line)
+            status_date = m.group(1) if m else None
+        if ANY_HEADING.match(line):
+            if FOLD_RECORD.match(line):
+                pending, in_record = [], True
+            else:
+                in_record = in_record and not line.startswith("## ")
+            m = DATED.search(line)
+            if m:
+                date = m.group(1)
+            continue
+        if not in_record and DEFER.search(line):
+            pending.append((n, date or status_date, line))
+    return pending
+
+
+def expired_deferrals(roots: List[Path]) -> Tuple[List[dict], List[str]]:
+    findings: List[dict] = []
+    unmeasured: List[str] = []
+    for r in roots:
+        if not (r / CORE_SPEC).is_file() or not (r / ACTIVE).is_dir():
+            continue
+        cuts = core_cuts(r)
+        if cuts is None:
+            unmeasured.append(str(r))
+            continue
+        for p in sorted((r / ACTIVE).rglob("PROPOSAL-*.md")):
+            for line, day, text in deferrals_in(p.read_text(encoding="utf-8")):
+                at = added_at(r, p, text)
+                if at is not None:
+                    later = [c for c in cuts if c[0] > at]
+                elif day is not None:
+                    later = [c for c in cuts if c[1] > day]
+                else:
+                    continue
+                if later:
+                    first = later[-1]
+                    findings.append(_f(
+                        "expired-deferral", p.stem, "-", line,
+                        "says *for fold at the next cut* (%s); %d core cut(s) "
+                        "since, the first %s on %s, and no fold record follows "
+                        "it: fold it, or say what it waits on" % (
+                            day, len(later), first[2], first[1])))
+    return findings, unmeasured
+
+
 def scan(root: Path, proposal_roots: List[Path]) -> Tuple[int, dict]:
     status = root / STATUS
     backlog = root / BACKLOG
@@ -500,6 +615,8 @@ def scan(root: Path, proposal_roots: List[Path]) -> Tuple[int, dict]:
         if (r / ACTIVE).is_dir():
             q_items += read_questions(r / ACTIVE)
     findings += check_backlog(b_items, seat_items, proposal_states(roots))
+    expired, unmeasured = expired_deferrals(roots)
+    findings += expired
     live_b = [i for i in b_items if i.state in LIVE_STATES]
     res = {
         "root": str(root),
@@ -507,6 +624,7 @@ def scan(root: Path, proposal_roots: List[Path]) -> Tuple[int, dict]:
         "seats": [i.as_dict() for i in seat_items],
         "questions": [i.as_dict() for i in q_items],
         "journals": journals,
+        "deferrals_unmeasured": unmeasured,
         "findings": findings,
         "duplicates": duplicates(live_b + seat_items + q_items),
         "counts": {"backlog_live": len(live_b),
@@ -553,6 +671,8 @@ def report(res: dict, show_dups: bool) -> None:
         print("\nPROPOSAL QUESTIONS (open, per draft)")
         for p in sorted(by_p, key=lambda k: -by_p[k]):
             print("  %3d  %s" % (by_p[p], p[:100]))
+    for r in res.get("deferrals_unmeasured", []):
+        print("\nexpired-deferral: NOT MEASURED at %s (its git history could not be read)" % r)
     if res["findings"]:
         print("\nFINDINGS")
         for f in res["findings"]:

@@ -8,6 +8,8 @@ X-8 and must NOT pair either with X-7, which shares only the section.
 """
 
 import io
+import os
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -389,7 +391,66 @@ def stem_is_not_a_state():
         check(closed == ["K-2"], "DONE in a cited stem is not closed; DONE as the state is (%s)" % closed)
 
 
+def _commit(repo: Path, when: str, msg: str):
+    env = dict(os.environ, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when,
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", msg], check=True, env=env)
+
+
+def expired_deferral():
+    print("expired-deferral: a next-cut deferral outlives the cut it waited for")
+    # Arch 12-21: -C's wording rows 57-68 said *for fold at the next cut* and
+    # waited through three to five cuts. Rows 57/58 were written at 08:24 on
+    # 12-09 and 0.8.4.14 landed at 15:35 the same day, so a same-day cut counts.
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "entity-core-protocol"
+        (repo / "specs").mkdir(parents=True)
+        act = repo / "docs/proposals/active"
+        act.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        spec = repo / "specs/ENTITY-CORE-PROTOCOL.md"
+        spec.write_text("# core\n\n**Version**: 0.8.4.13\n", encoding="utf-8")
+        prop = act / "PROPOSAL-POST-0.8.4-X-A-DRAFT.md"
+        body = ("# X\n\n**Status:** DRAFT 1 — 2026-12-06.\n\n"
+                "## §11 Amendment 5 — 2026-12-09: rows 57-60\n\n"
+                "| kind | rows | state |\n|---|---|---|\n"
+                "| wording | 57, 58 | **for fold** at the next cut |\n")
+        prop.write_text(body, encoding="utf-8")
+        _commit(repo, "2026-12-09T08:24:00-0600", "Am. 5")
+        f, u = docket.expired_deferrals([repo])
+        check(f == [] and u == [], "no cut since the deferral: no finding (%d)" % len(f))
+        spec.write_text("# core\n\n**Version**: 0.8.4.14\n", encoding="utf-8")
+        _commit(repo, "2026-12-09T15:35:00-0600", "fold 0.8.4.14")
+        f, u = docket.expired_deferrals([repo])
+        check([x["rule"] for x in f] == ["expired-deferral"] and f[0]["line"] == 9,
+              "a cut the same afternoon expires it (%s)" % [x["line"] for x in f])
+        check("1 core cut(s)" in f[0]["msg"] if f else False, "the cut is counted")
+        prop.write_text(body + "\n## §17 Fold record — 2026-12-21, rows 57-70\n\n"
+                        "- Wording rows 57, 58 were *for fold at the next cut*.\n",
+                        encoding="utf-8")
+        _commit(repo, "2026-12-21T18:14:00-0600", "fold record")
+        f, u = docket.expired_deferrals([repo])
+        check(f == [], "a fold record after it discharges it, and the record's own "
+                       "mention is not a deferral (%d)" % len(f))
+        prop.write_text(prop.read_text(encoding="utf-8") +
+                        "\n## §18 Amendment 11 — 2026-12-22: row 71\n\n"
+                        "| wording | 71 | **for fold** at the next cut |\n", encoding="utf-8")
+        _commit(repo, "2026-12-22T09:00:00-0600", "Am. 11")
+        f, u = docket.expired_deferrals([repo])
+        check(f == [], "a deferral after the fold record waits for its own cut (%d)" % len(f))
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "not-a-repo"
+        (repo / "specs").mkdir(parents=True)
+        (repo / "docs/proposals/active").mkdir(parents=True)
+        (repo / "specs/ENTITY-CORE-PROTOCOL.md").write_text("**Version**: 1\n", encoding="utf-8")
+        f, u = docket.expired_deferrals([repo])
+        check(f == [] and u == [str(repo)], "unreadable history is NOT MEASURED, never clean")
+
+
 def main():
+    expired_deferral()
     stem_is_not_a_state()
     replay()
     scan_fixture()

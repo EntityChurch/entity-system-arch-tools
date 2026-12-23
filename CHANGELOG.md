@@ -11,6 +11,10 @@ Development lands on `dev`; `master` carries the last release.
 
 ### Changed in ways that can break an existing caller
 
+- **`spec docket --gate` finds an `expired-deferral`.** An active core proposal that says a row is *for fold at
+  the next cut*, where the core spec's `**Version**:` header has moved since that line was written and no fold record
+  follows it, is a finding: the cut it waited for happened. The line is dated by the commit that added it, so a cut
+  later the same day counts. A repository whose history cannot be read is reported as not measured, never as clean.
 - **`spec preflight` gates a changed application-tier draft with `spec admit --gate`.** A draft that passed
   preflight before can now fail it, when a sentence fetches, skips or obtains a hash on the condition that it
   is held and names no admission road. Only the drafts a change touches are gated.
@@ -20,6 +24,10 @@ Development lands on `dev`; `master` carries the last release.
   passes only if what it removed is recorded in the spec's provenance file at the same commit; one that
   removes or adds a rule token, a status code or pseudocode fails unless a `Hygiene-Ack: L<n>` trailer
   acknowledges the base line. A caller filtering on the old rule identifier filters on nothing.
+- **`spec preflight` runs `spec pointers` from both corpus roots.** A repository whose map of section pins
+  sits in the second corpus (the core's, read from the extension corpus or the other way round) was read by
+  no preflight before. A change that moves a section one of those pins names now fails preflight where it
+  passed.
 
 ### Added
 
