@@ -118,6 +118,7 @@ import pointers
 import pins
 import provenance
 import hygiene
+import homed
 import secmodel
 import model
 import render
@@ -170,6 +171,7 @@ DELEGATES = {
     "pointers": pointers.main,
     "provenance": provenance.main,
     "hygiene": hygiene.main,
+    "homed": homed.main,
     "secmodel": secmodel.main,
     "pins": pins.main,
     "frame": frame.main,

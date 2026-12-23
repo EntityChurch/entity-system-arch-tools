@@ -315,7 +315,8 @@ def read_tracker(path: Path) -> Tuple[List[Item], List[dict], bool]:
         open_lines.add(n)
         if rid.lower() in ("id", "ask", "packet"):
             continue
-        if struck or SEAT_CLOSED.search(body):
+        # A code span is a name — a cited stem can say DONE in its title — never a status.
+        if struck or SEAT_CLOSED.search(re.sub(r"`[^`]*`", "", body)):
             findings.append(_f("closed-in-open", seat, rid, n,
                                "marked closed under an open section — move it to Closed"))
             continue

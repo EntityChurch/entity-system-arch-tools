@@ -89,6 +89,7 @@ _RULES: Dict[str, str] = _AN.get("rules", {})
 _SPEC_PREFIX: str = _AN.get("spec_prefix", "specs/")
 _PROPOSAL_DIRS: List[str] = _AN.get("proposal_dirs", [])
 _CARVE_OUTS: List[str] = _AN.get("carve_outs", [])
+_CHECKED_CLAIMS: List[str] = _AN.get("checked_claims", [])
 _DEFAULT_SINCE: str = _AN.get("default_since", "HEAD~1")
 
 # A `+` line introducing a normative requirement. Deliberately NOT `SHOULD` /
@@ -314,7 +315,7 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
 
     declared = [m.group(1) for m in TRAILER_RE.finditer(msg)]
     carved = [d for d in declared if d in _CARVE_OUTS]
-    unknown = [d for d in declared if d not in _CARVE_OUTS]
+    unknown = [d for d in declared if d not in _CARVE_OUTS and d not in _CHECKED_CLAIMS]
     mentioned = proposal_names(msg)
     foldable = getattr(stems, "foldable", stems)
     authorizing = [n for n in mentioned if n in foldable]
@@ -333,6 +334,18 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
         # when a proposal is named: a cleanup commit citing the proposal that
         # schedules it is the natural way to write one, and skipping the check
         # there would exempt exactly the commits it exists for (arch B-437).
+        # `one-home` exempts nothing; it is a claim checked when a proposal
+        # authorizes the commit (`spec homed`, arch B-425 (a)).
+        if authorizing and "one-home" in declared:
+            import homed
+            problems = homed.commit_problems(root, sha, path)
+            if problems:
+                out.append(Finding(
+                    "one-home-not-ledgered", sha,
+                    "%s: `Spec-Change: one-home` claims every removed restatement is ledgered and "
+                    "its home still says it, and `spec homed` finds %d place(s) it is not — %s"
+                    % (path, len(problems), "; ".join(problems[:3]))))
+            continue
         if authorizing and "hygiene" in carved and "release-cut" not in carved:
             problems = hygiene_problems(root, sha, path, msg)
             if problems:

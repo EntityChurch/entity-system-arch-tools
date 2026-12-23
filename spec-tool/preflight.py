@@ -278,6 +278,21 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
         worst = max(worst, run_gate("provenance (proposals in %s)" % other.name,
                                     ["provenance", "--since", since, "--root", str(root),
                                      "--proposal-root", str(other)], root))
+    # A one-home ledger's rows quote homes; any edit to a spec that has a ledger — a fold, not only a
+    # `one-home` commit — must leave every quoted home saying it (`spec homed`, arch B-425 (a)). On the
+    # working tree only: a replayed commit's one-home claim is `provenance`'s to check.
+    if not a.commit:
+        import homed
+        ledgered = set()
+        for n in names:
+            if n.startswith("specs/") and n.endswith(".md") and (root / homed.ledger_rel(n)).is_file():
+                ledgered.add(n)
+            if n.endswith(".ledger.md"):
+                stem = Path(n).name[:-len(".ledger.md")]
+                ledgered |= {p.relative_to(root).as_posix() for p in (root / "specs").rglob(stem + ".md")}
+        for n in sorted(ledgered):
+            worst = max(worst, run_gate("homed --all (%s: every ledger row's home still says it)" % Path(n).stem,
+                                        ["homed", str(root / n), "--all"], root))
     props_all = by.get("proposal", []) + by.get("exploration", [])
     if props_all:
         # The changed files themselves, never the corpus scope: that scope's layout is this repo's, and in

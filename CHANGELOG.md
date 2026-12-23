@@ -31,6 +31,15 @@ Development lands on `dev`; `master` carries the last release.
   a stamp only in a `;` comment or a parenthetical. **A label in use is not history:** removing a finding-id-shaped
   token (`PD-2`, `CAP-7`, `F8`) that the new text still cites fails, unless every citation leaves in the same edit.
 
+- `spec homed SPEC`: does a one-home edit keep every rule it removes? The spec's ledger
+  (`docs/provenance/<SPEC>.ledger.md`, anchored to a released text by commit and sha256) has a row per
+  restatement: its lines, its home, a quote the home must still carry, a verdict, and what replaces it.
+  Every removed run must sit on a row; a row's lines must then read exactly its *replaced by*; its home must
+  say the quote in the new text, in this document or another; only FAITHFUL, NARROWER and RULED copies may
+  be replaced. `--all` checks every row against the current text. Exit 0/1/2.
+- `spec provenance`: `Spec-Change: one-home` is a checked claim, not an exemption — the commit still names
+  its proposal, and `spec homed` runs on it (`one-home-not-ledgered`, error).
+
 - `spec deps --layers`: layer-direction findings (`SYSTEM-ARCHITECTURE` §2) for landed specs and for active
   proposals by their target. Only an edge to a higher layer is a finding; an edge between two L5 documents (an
   application convention and a bridge, either way) is not. Reader only, never gated.

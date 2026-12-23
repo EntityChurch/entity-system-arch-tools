@@ -318,6 +318,10 @@ proposal_dirs = ["docs/proposals"]
 #   Spec-Change: hygiene          wording-only; no rule, no version moves
 #   Spec-Change: release-cut      the operator's cut: the version line only, A.B.C.N -> a higher A.B.D
 carve_outs = ["hygiene", "release-cut"]
+# Claims that exempt nothing — the commit still names its proposal — and are
+# checked when it does. `one-home`: every restatement the commit removes is in
+# the spec's ledger and its home still says it (`spec homed`, arch B-425 (a)).
+checked_claims = ["one-home"]
 
 [analyzer.provenance.rules]
 # A commit claiming `Spec-Change: release-cut` that moves anything beside the
@@ -340,6 +344,10 @@ hygiene-trailer-on-normative-change = "error"
 # `hygiene-trailer-edits-normative-line` (warn) on 2026-12-06: 1,071 stamp removals
 # in the core would have buried the one report that mattered (arch B-437).
 hygiene-not-equivalent = "error"
+# A `Spec-Change: one-home` commit that removes text no ledger row covers, adds
+# wording no row declares, or replaces a copy whose home no longer says it
+# (`spec homed`). Exempts nothing: with no proposal it fails as any edit does.
+one-home-not-ledgered = "error"
 # ANY `**Version**` move in specs/ whose commit names no active or implemented
 # proposal, whatever trailer it carries. Founding case `6cc6a97` (NETWORK 1.19 ->
 # 2.0 under `cohort-finding`, against a banked ruling); widened from major-only

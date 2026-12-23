@@ -340,7 +340,22 @@ def bare_open_heading():
         check(got == ["#1", "#2"], "`## 6. Open` is read; `## 7. Opening remarks` is not (%s)" % got)
 
 
+def stem_is_not_a_state():
+    print("a status word inside a cited stem is not the row's state")
+    # Arch 12-06: a row citing ROUTING-…-LANE-2-IS-DONE-… read as closed, and the gate went red
+    # on an ask filed that minute. A code span is a name, never a status.
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td) / "TRACKER-entity-x.md"
+        t.write_text("# x\n\n## Open asks\n\n| id | ask | state |\n|---|---|---|\n"
+                     "| K-1 | re-measure | filed in `ROUTING-2026-12-06-f-x-LANE-2-IS-DONE-AND-CLOSED` |\n"
+                     "| K-2 | rule it | DONE 12-06 |\n", encoding="utf-8")
+        items, findings, _ = docket.read_tracker(t)
+        closed = sorted(f["id"] for f in findings if f["rule"] == "closed-in-open")
+        check(closed == ["K-2"], "DONE in a cited stem is not closed; DONE as the state is (%s)" % closed)
+
+
 def main():
+    stem_is_not_a_state()
     replay()
     scan_fixture()
     real_run_defects()
