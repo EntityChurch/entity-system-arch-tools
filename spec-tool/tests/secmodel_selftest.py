@@ -91,6 +91,10 @@ def main():
               "a row cited by id is touched")
         check(state("FOREIGN", "**Layer:** `ENTITY-CHANNEL-PLAIN` §5.1 · EXTENSION-NETWORK §4.6")["state"]
               == "untouched", "a section qualified by another document's name is not the core's (the founding case)")
+        check(state("CORE-NAMED", "**Proposes:** one edit to `ENTITY-CORE-PROTOCOL` §5.1.2")["touches"][0]
+              == ("P-6", "§5.1.2"), "the core's own name qualifying a section is the core's section (core -P, 12-14)")
+        check(state("CORE-NAMED-MD", "**Layer:** ENTITY-CORE-PROTOCOL.md §5.1")["touches"][0][0] == "P-6",
+              "the core's file name qualifying a section is the core's section")
         check(state("TEN", "**Layer:** §5.10")["state"] == "untouched", "§5.10 does not touch §5.1")
         check(state("CHILD", "**Layer:** §5.1.2")["touches"][0] == ("P-6", "§5.1.2"), "§5.1.2 touches §5.1")
         check(state("BARE", "**Layer:** §5")["state"] == "untouched", "a bare chapter cite touches no row")

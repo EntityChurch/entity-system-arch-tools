@@ -25,6 +25,10 @@ WHAT IT DOES
 5. Gates every changed guide on its own version: a guide carries a `**Version**` header, and a guide
    whose text changed moved it. The public surface promises guides are versioned by their header, and
    on 2026-12-08 35 of 36 carried none (arch B-478); a header nothing moves is a version nobody can pin.
+6. Gates every changed spec whose header version moved on a change to `CHANGELOG.md` in the same change
+   set. A version move is a changed obligation, and the fold checklist's *"every changed obligation has a
+   CHANGELOG line"* was a checkbox: a fold went out without its line, caught by reading the list after
+   the commit (arch, 2026-12-14, `EXTENSION-HOST-FILESYSTEM` 0.4).
 
 EXIT
 
@@ -114,6 +118,19 @@ def guide_version_finding(old: Optional[str], new: Optional[str]) -> Optional[st
     if old is not None and old != new and header_version(old) == v:
         return "text changed, version still %s" % v
     return None
+
+
+def changelog_finding(old: Optional[str], new: Optional[str], changelog_changed: bool) -> Optional[str]:
+    """Why a changed spec fails the changelog rule, or None. A spec whose header version moved, in a change
+    set that does not touch `CHANGELOG.md`, fails. A new spec counts as a move; a removed one is not this
+    rule's; a spec whose version did not move is the provenance gate's, not this one's."""
+    if new is None:
+        return None
+    v_new = header_version(new)
+    v_old = header_version(old) if old is not None else None
+    if v_new is None or v_new == v_old or changelog_changed:
+        return None
+    return "version %s -> %s, CHANGELOG.md unchanged" % (v_old or "(new)", v_new)
 
 
 def classify(path: str, declared: Optional[Set[str]] = None) -> str:
@@ -393,6 +410,20 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
                                                (" — " + why) if why else ""))
         if why:
             worst = max(worst, 1)
+    if (root / "CHANGELOG.md").is_file():
+        for p in by.get("spec", []):
+            if not p.endswith(".md"):
+                continue
+            f = root / p
+            new = f.read_text(encoding="utf-8", errors="replace") if f.exists() else None
+            try:
+                old = git(top, "show", "%s:%s" % (since_ref, p))
+            except subprocess.CalledProcessError:
+                old = None
+            why = changelog_finding(old, new, "CHANGELOG.md" in names)
+            if why:
+                print("  %-11s changelog: %s — %s" % ("RED ", Path(p).name[:70], why))
+                worst = max(worst, 1)
     for p in by.get("unclassified", []):
         print("  FLAG        unclassified path: %s — say which class it belongs to" % p)
 
@@ -428,8 +459,9 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
     props = [p for p in by.get("proposal", []) + by.get("exploration", []) if (root / p).exists()]
     core_props = [p for p in props if here == "entity-core-protocol" and Path(p).name.startswith("PROPOSAL-")]
     if core_props:
-        # Advisory by the operator's choice (2026-11-28): whether a missing model result blocks a fold, informs, or
-        # blocks after an interval is undecided, so this never moves `worst`.
+        # Advisory by the operator's choice. Ruled 2026-12-14: a model run comes generally before the fold, as
+        # context and budget allow, and always for authority and grant rules (arch's fold checklist §4). Context
+        # is a judgment, so this never moves `worst`.
         print("\nSECURITY MODEL — a core proposal touching a §1.12 row says what a model found (advisory, not gated)")
         r = subprocess.run([sys.executable, str(CLI), "secmodel", "--proposal-root", str(core)]
                            + [str(root / p) for p in core_props], cwd=str(root), capture_output=True, text=True)

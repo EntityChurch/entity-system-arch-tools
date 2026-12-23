@@ -113,6 +113,18 @@ check(preflight.guide_version_finding(G1, G3) is None, "a changed guide that mov
 check(preflight.guide_version_finding(G1, G1) is None, "an unchanged guide passes")
 check(preflight.guide_version_finding(G1, None) is None, "a removed guide is not this rule's")
 
+print("changelog on a spec version move")
+S1 = "# EXT\n\n**Version**: 3.17\n\n## 1. Body\n\nText.\n"
+S2 = S1.replace("3.17", "3.18")
+S3 = S1.replace("Text.", "Text, reworded.")
+check(preflight.changelog_finding(S1, S2, False) == "version 3.17 -> 3.18, CHANGELOG.md unchanged",
+      "a spec whose version moved, with no changelog change, fails (the HOST-FILESYSTEM 0.4 case)")
+check(preflight.changelog_finding(S1, S2, True) is None, "a version move with a changelog change passes")
+check(preflight.changelog_finding(S1, S3, False) is None, "a reworded spec whose version stayed is not this rule's")
+check(preflight.changelog_finding(None, S1, False) == "version (new) -> 3.17, CHANGELOG.md unchanged",
+      "a new spec needs its changelog line")
+check(preflight.changelog_finding(S1, None, False) is None, "a removed spec is not this rule's")
+
 if FAILED:
     print("\n%d FAILED" % len(FAILED))
     sys.exit(1)

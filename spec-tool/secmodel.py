@@ -50,8 +50,10 @@ FIELDS = ("Requirement", "Layer", "Proposes", "Rests on")
 FIELD_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z ]*?):\*\*\s*(.*)$")
 ROW_RE = re.compile(r"^\|\s*(P-\d+)\s*\|(.*)\|\s*$")
 SEC_RE = re.compile(r"§(\d+(?:\.\d+)*[a-z]?)")
-# `ENTITY-CHANNEL-PLAIN` §5, EXTENSION-NETWORK §6.6: another document's section, never the core's.
-FOREIGN_RE = re.compile(r"`?\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\.md)?`?\s*§\d+(?:\.\d+)*[a-z]?")
+# `ENTITY-CHANNEL-PLAIN` §5, EXTENSION-NETWORK §6.6: another document's section, never the core's. The core's own
+# name is not foreign: `ENTITY-CORE-PROTOCOL` §5.2 IS §5.2. Reading it as foreign hid core `-P` (an edit to §5.2,
+# P-6's mechanism) from this check, 2026-12-14.
+FOREIGN_RE = re.compile(r"`?(?<![A-Za-z0-9-])(?!ENTITY-CORE-PROTOCOL\b)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\.md)?`?\s*§\d+(?:\.\d+)*[a-z]?")
 PROP_RE = re.compile(r"\bP-(\d+)\b")
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 VERDICT_RE = re.compile(r"\b(model|checker|TLC|Apalache|Tamarin|ProVerif|Lean)\b.*\b(holds?|violated|inductive|proved|falsified)\b",
