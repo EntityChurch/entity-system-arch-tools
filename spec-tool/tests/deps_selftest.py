@@ -230,6 +230,95 @@ def main() -> int:
            not any(b["from"] == "SPEC-A" for b in res["beside"]),
            res["beside"])
 
+        # ---- 7. LAYER DIRECTION (SYSTEM-ARCHITECTURE §2), both directions --
+        # The incident: an L5 convention both bridges depended on, and an
+        # L2.5 draft depending on the bridge model. Landed half first.
+        def multi(layout):
+            _CASE[0] += 1
+            r = tmp / ("layers%d" % _CASE[0])
+            for sub, specs in layout.items():
+                d = r / sub
+                d.mkdir(parents=True, exist_ok=True)
+                for n, body in specs.items():
+                    (d / ("%s.md" % n)).write_text(body, encoding="utf-8")
+            return r
+
+        root = multi({"specs/extensions": {"EXTENSION-X": spec("APP-CONVENTION-Y.md")},
+                      "specs/applications": {"APP-CONVENTION-Y": spec()}})
+        code, res = deps.scan(root)
+        ok("an L2.5 spec depending on an L5 convention is UPWARD",
+           [v["kind"] for v in res["layers_landed"]] == ["upward"],
+           res["layers_landed"])
+        ok("a layer finding does not move the gate (reader only)",
+           code == deps.CLEAN, code)
+
+        root = multi({"specs/extensions": {"EXTENSION-X": spec()},
+                      "specs/applications": {"APP-CONVENTION-Y": spec("EXTENSION-X.md")}})
+        _, res = deps.scan(root)
+        ok("an L5 convention depending on L2.5 is clean",
+           not res["layers_landed"], res["layers_landed"])
+
+        root = multi({"specs/bridge-extensions": {"EXTENSION-BRIDGE-Z": spec("APP-CONVENTION-Y.md")},
+                      "specs/applications": {"APP-CONVENTION-Y": spec()}})
+        _, res = deps.scan(root)
+        ok("a bridge depending on an application convention is clean "
+           "(L5 has its own dependency structure)",
+           not res["layers_landed"], res["layers_landed"])
+
+        root = multi({"specs/extra-extensions": {"EXTENSION-HOST-Z": spec()},
+                      "specs/extensions": {"EXTENSION-X": spec("EXTENSION-HOST-Z.md")}})
+        _, res = deps.scan(root)
+        ok("specs/extra-extensions is read, beside the application tier: "
+           "an L2.5 spec depending on a member is UPWARD",
+           [v["kind"] for v in res["layers_landed"]] == ["upward"],
+           res["layers_landed"])
+
+        # Proposal half: the layer comes from the target line, the edges from
+        # a MULTI-LINE Depends paragraph, and a PROPOSAL- stem resolves to the
+        # layer of what that proposal targets.
+        def prop(target, depends="", rests=""):
+            out = ["# PROPOSAL", "", "**Proposes:** a new `%s`." % target]
+            if depends:
+                out += ["**Depends on (each authoritative):** `EXTENSION-TREE` §3 ·",
+                        depends]
+            if rests:
+                out += ["**Rests on:** " + rests]
+            out += ["", "---", "", "## §0 Body", "PROPOSAL-B is mentioned here."]
+            return "\n".join(out)
+
+        root = multi({
+            "specs/extensions": {"EXTENSION-TREE": spec()},
+            "docs/proposals/active/extensions": {
+                "PROPOSAL-A": prop("specs/extensions/EXTENSION-A.md",
+                                   depends="`PROPOSAL-B` §2 (the model)")},
+            "docs/proposals/active/applications": {
+                "PROPOSAL-B": prop("specs/bridge-extensions/BRIDGE-B.md")}})
+        _, res = deps.scan(root)
+        got = [(v["from"], v["to"], v["kind"], v["field"]) for v in res["layers_proposals"]]
+        ok("a proposal's second Depends line reaches a bridge target: UPWARD",
+           got == [("PROPOSAL-A", "PROPOSAL-B", "upward", "depends")], got)
+
+        root = multi({
+            "specs/extensions": {"EXTENSION-TREE": spec()},
+            "docs/proposals/active/extensions": {
+                "PROPOSAL-A": prop("specs/applications/APP-A.md",
+                                   depends="`PROPOSAL-B` §2"),
+                "PROPOSAL-B": prop("specs/extensions/EXTENSION-B.md")}})
+        _, res = deps.scan(root)
+        ok("a convention proposal depending on an L2.5 proposal is clean, "
+           "and a body mention is never an edge",
+           not res["layers_proposals"], res["layers_proposals"])
+
+        root = multi({
+            "specs/sdk": {"SDK-OPS": spec()},
+            "docs/proposals/active/extensions": {
+                "PROPOSAL-A": prop("specs/extensions/EXTENSION-A.md",
+                                   rests="`SDK-OPS` §1")}})
+        _, res = deps.scan(root)
+        got = [(v["kind"], v["field"]) for v in res["layers_proposals"]]
+        ok("a Rests-on citation is reported and labelled as such",
+           got == [("upward", "rests on")], got)
+
         # ---- 6. COULD-NOT-LOOK -------------------------------------------
         empty = tmp / "empty"
         empty.mkdir()

@@ -92,7 +92,7 @@ CLEAN, VIOLATIONS, CANNOT_LOOK = 0, 1, 2
 # imported so this analyzer stays runnable against a corpus that has one and
 # not the other.
 SCAN = ("specs", "specs/extensions", "specs/sdk", "specs/applications",
-        "specs/domains", "specs/bridge-extensions")
+        "specs/domains", "specs/bridge-extensions", "specs/extra-extensions")
 
 FIRST_SECTION = re.compile(r"^##\s")
 
@@ -179,6 +179,125 @@ def parse_depends(text: str) -> Tuple[List[str], Dict[str, str], bool]:
         if p:
             pins[name] = p.group(1).strip()
     return deps, pins, True
+
+
+# ---- Layer direction (`SYSTEM-ARCHITECTURE` §2) --------------------------------
+#
+# "Each layer depends on everything below, and nothing above." A document's
+# layer is where it lives (or, for a proposal, where its `Proposes:` /
+# `Target:` line says it will live). Only an UPWARD edge is a finding.
+#
+# An edge between two L5 documents is not one. L5 has its own dependency
+# structure: conventions rest on conventions, and a bridge may rest on a
+# data-model convention. §2's "applications build UP on the system, bridges
+# reach OUT of it. Neither is built on the other" says which way each faces, not
+# what either may cite. The first version of this check (2026-12-04) reported
+# application<->bridge edges as BESIDE findings on that misreading, and the
+# operator ruled it out the same day.
+#
+# READER ONLY: a new rule that can fail a corpus which passed before is a
+# breaking change to this tool's surface.
+
+LAYER_OF_DIR = {
+    "specs/extensions": "L2.5",
+    "specs/sdk": "L3-L4",
+    "specs/applications": "L5-applications",
+    # The extensions outside the core set: beside the application tier (§13.1).
+    # `bridge-extensions` and `domains` are its earlier names, kept so an older
+    # checkout still reads. A directory gives ONE layer; a member at another
+    # layer needs a per-document layer, and none exists yet.
+    "specs/extra-extensions": "L5-extra",
+    "specs/bridge-extensions": "L5-extra",
+    "specs/domains": "L5-extra",
+}
+LAYER_RANK = {"L1": 1.0, "L2.5": 2.5, "L3-L4": 3.5,
+              "L5-applications": 5.0, "L5-extra": 5.0}
+
+# A proposal's target, from its header. Its first `specs/<dir>/` path on a
+# `**Proposes…**` or `**Target…**` line.
+TARGET_LINE = re.compile(
+    r"^\*\*(?:Proposes|Target)[^\n]*?(specs/(?:extensions|sdk|applications|"
+    r"extra-extensions|bridge-extensions|domains))/", re.M)
+
+# The fields whose stems are dependencies. A proposal's `Depends on` and its
+# `Rests on` both span several lines, so the PARAGRAPH is read, not the line.
+DEP_FIELD = re.compile(r"^\*\*(Depends|Rests on)\b", re.I)
+
+
+def layer_violation(src: Optional[str], dep: Optional[str]) -> Optional[str]:
+    """'upward' or None. Unknown layers are never a finding."""
+    if src not in LAYER_RANK or dep not in LAYER_RANK:
+        return None
+    if LAYER_RANK[dep] > LAYER_RANK[src]:
+        return "upward"
+    return None
+
+
+def dep_paragraphs(text: str) -> Dict[str, str]:
+    """{'depends': …, 'rests on': …}: each field's header paragraph, joined.
+
+    Kept apart because they are different evidence: a `Depends` edge is a
+    dependency; a `Rests on` citation may be a restatement cited instead of its
+    canonical home, which is a different fix (cite the home) for the same tell.
+    """
+    out: Dict[str, List[str]] = {"depends": [], "rests on": []}
+    field: Optional[str] = None
+    for ln in header_of(text).split("\n"):
+        m = DEP_FIELD.match(ln)
+        if m:
+            field = m.group(1).lower()
+            out[field].append(ln)
+            continue
+        if field and (not ln.strip() or ln.startswith("**") or
+                      ln.startswith("---")):
+            field = None
+        if field:
+            out[field].append(ln)
+    return {k: "\n".join(v) for k, v in out.items()}
+
+
+def proposal_layers(root: Path, known_layer: Dict[str, str]) -> List[dict]:
+    """Layer-direction findings over `docs/proposals/active/**`."""
+    base = root / "docs" / "proposals"
+    if not base.is_dir():
+        return []
+    files = sorted(base.rglob("*.md"))
+    target: Dict[str, Optional[str]] = {}
+    texts: Dict[str, str] = {}
+    active: List[str] = []
+    for f in files:
+        try:
+            t = f.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        texts[f.stem] = t
+        m = TARGET_LINE.search(header_of(t))
+        target[f.stem] = LAYER_OF_DIR.get(m.group(1)) if m else None
+        if "active" in f.relative_to(base).parts:
+            active.append(f.stem)
+
+    def layer_of(name: str) -> Optional[str]:
+        if name in target:
+            return target[name]
+        return known_layer.get(name)
+
+    found: List[dict] = []
+    for name in active:
+        src = target.get(name)
+        if src is None:
+            continue
+        seen: Set[str] = set()
+        for field, para in dep_paragraphs(texts[name]).items():
+            for dep in DOC_TOKEN.findall(para):
+                if dep in NOT_A_DOC or dep == name or dep in seen:
+                    continue
+                seen.add(dep)
+                kind = layer_violation(src, layer_of(dep))
+                if kind:
+                    found.append({"from": name, "from_layer": src, "to": dep,
+                                  "to_layer": layer_of(dep), "kind": kind,
+                                  "field": field})
+    return found
 
 
 def iter_specs(root: Path) -> List[Path]:
@@ -290,6 +409,23 @@ def scan(root: Path, beside_min: int = 6,
                 # We were not told where else to look. UNKNOWN, never a verdict.
                 unresolved.append(rec)
 
+    known_layer: Dict[str, str] = {}
+    for n, rel in known.items():
+        d = str(Path(rel).parent).replace("\\", "/")
+        if d in LAYER_OF_DIR:
+            known_layer[n] = LAYER_OF_DIR[d]
+    for n in external:
+        known_layer.setdefault(n, "L1")
+    layer_landed: List[dict] = []
+    for src, ds in edges.items():
+        for d in ds:
+            kind = layer_violation(known_layer.get(src), known_layer.get(d))
+            if kind:
+                layer_landed.append({"from": src, "from_layer": known_layer[src],
+                                     "to": d, "to_layer": known_layer[d],
+                                     "kind": kind})
+    layer_proposals = proposal_layers(root, known_layer)
+
     in_deg: Dict[str, int] = {k: 0 for k in known}
     for src, ds in edges.items():
         for d in ds:
@@ -343,6 +479,8 @@ def scan(root: Path, beside_min: int = 6,
         "in_degree": dict(sorted(in_deg.items(), key=lambda kv: -kv[1])),
         "beside": beside,
         "beside_min": beside_min,
+        "layers_landed": layer_landed,
+        "layers_proposals": layer_proposals,
     }
     # Only the two unambiguous defects gate. `undeclared` is authoring debt and
     # `beside` is a candidate list; neither is a defect on its own, and a gate
@@ -352,7 +490,7 @@ def scan(root: Path, beside_min: int = 6,
 
 
 def report(res: dict, gate: bool, closure_of: Optional[str],
-           beside_only: bool) -> None:
+           beside_only: bool, layers_only: bool = False) -> None:
     if "error" in res:
         print("could not look: %s" % res["error"], file=sys.stderr)
         return
@@ -375,6 +513,15 @@ def report(res: dict, gate: bool, closure_of: Optional[str],
         print("\n⚠ This is what must exist BENEATH it. It is NOT an install "
               "set: `Depends` never states what must exist BESIDE it, and a "
               "clean closure does not mean the set is complete.")
+        return
+
+    if layers_only:
+        for key, label in (("layers_landed", "landed"),
+                           ("layers_proposals", "proposal")):
+            for v in res[key]:
+                print("%-8s %-7s %-9s %s (%s) -> %s (%s)"
+                      % (label, v["kind"], v.get("field", "depends"),
+                         v["from"], v["from_layer"], v["to"], v["to_layer"]))
         return
 
     if beside_only:
@@ -426,6 +573,16 @@ def report(res: dict, gate: bool, closure_of: Optional[str],
             print("  ... %d more (use --beside for the full list; this reader "
                   "does not hide a worklist behind an elision by default)"
                   % (len(res["beside"]) - 12))
+    for key, label in (("layers_landed", "landed specs"),
+                       ("layers_proposals", "active proposals (by target)")):
+        if res.get(key):
+            print("\n⛔ %d layer-direction finding(s) in %s — a dependency "
+                  "UPWARD (SYSTEM-ARCHITECTURE §2). Counted, not gated:"
+                  % (len(res[key]), label))
+            for v in res[key]:
+                print("  %-6s %-9s %s (%s) -> %s (%s)"
+                      % (v["kind"], v.get("field", "depends"), v["from"],
+                         v["from_layer"], v["to"], v["to_layer"]))
     print("\n⛔ `Depends` answers what must exist BENEATH a spec and never what "
           "must exist BESIDE it. A clean graph is a correct inheritance DAG "
           "and a wrong install guide.")
@@ -452,6 +609,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "dependency TARGETS; repeatable. Without it an "
                          "unresolvable dependency is reported as UNKNOWN, "
                          "never as dangling")
+    ap.add_argument("--layers", action="store_true",
+                    help="layer-direction findings only, one per line "
+                         "(SYSTEM-ARCHITECTURE §2); reader, never gated")
     ap.add_argument("--gate", action="store_true",
                     help="exit non-zero on dangling depends or cycles")
     ap.add_argument("--json", action="store_true", help="emit JSON")
@@ -470,7 +630,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.json:
         print(json.dumps(res, indent=1))
     else:
-        report(res, args.gate, args.closure, args.beside)
+        report(res, args.gate, args.closure, args.beside, args.layers)
     if code == CANNOT_LOOK:
         return CANNOT_LOOK
     return code if args.gate else CLEAN

@@ -9,6 +9,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 Development lands on `dev`; `master` carries the last release.
 
+### Added
+
+- `spec deps --layers`: layer-direction findings (`SYSTEM-ARCHITECTURE` §2) for landed specs and for active
+  proposals by their target. Only an edge to a higher layer is a finding; an edge between two L5 documents (an
+  application convention and a bridge, either way) is not. Reader only, never gated.
+
 ## [0.10.0] — 2026-12-03
 
 ### Changed in ways that can break an existing caller
