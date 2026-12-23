@@ -142,7 +142,7 @@ convergence:
 # and corpus root (the image stays corpus-free). Exits 1 on violations, 2 if it
 # could not look.
 check-podman: build
-	podman run --rm -v $(CORPUS):/work:ro,Z -w /work $(IMAGE) /opt/spec-tool/cli.py --corpus /work check
+	podman run --rm --pids-limit=1024 -v $(CORPUS):/work:ro,Z -w /work $(IMAGE) /opt/spec-tool/cli.py --corpus /work check
 
 build:
 	podman build -t $(IMAGE) -f spec-tool/Containerfile .

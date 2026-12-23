@@ -69,6 +69,9 @@ CLASSES: List[Tuple[str, str]] = [
     ("README.md", "published"),
     ("CHANGELOG.md", "published"),
     ("CANONICAL-DOCS.toml", "published"),
+    # The release-removals list: each entry tells a reader following an old link where to look,
+    # so its prose is held to the published bar (found 2026-12-05: a directory move flagged it).
+    (".release-removals", "published"),
 ]
 
 NORMATIVE = re.compile(r"\bMUST\b|\bSHOULD\b|\bSHALL\b|\bREQUIRED\b")

@@ -37,6 +37,7 @@ check(preflight.classify("docs/proposals/active/x/P.md") == "proposal", "docs/pr
 check(preflight.classify("docs/research/explorations/E.md") == "exploration", "explorations publish")
 check(preflight.classify("docs/research/reviews/R.md") == "internal", "other research is internal")
 check(preflight.classify("docs/outbox/ROUTING-x.md") == "packet", "outbox is packet")
+check(preflight.classify(".release-removals") == "published", "the release-removals list is held to the published bar")
 check(preflight.classify(".spec-pointer-map.json") == "internal", "the pointer map is internal")
 check(preflight.classify("weird/place.md") == "unclassified", "an unknown path is unclassified, not skipped")
 check(preflight.classify("ROADMAP-X.md", {"ROADMAP-X.md"}) == "published", "a declared doc is published whatever its name")
