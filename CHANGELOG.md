@@ -9,6 +9,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 Development lands on `dev`; `master` carries the last release.
 
+## [0.11.0] — 2026-12-22
+
 ### Changed in ways that can break an existing caller
 
 - **`spec docket --gate` finds an `expired-deferral`.** An active core proposal that says a row is *for fold at
@@ -64,6 +66,9 @@ Development lands on `dev`; `master` carries the last release.
 
 ### Fixed
 
+- **`spec carried` reads a backlog's `state` column, and an escaped `\|` inside a cell is not a column.** A row
+  whose state was `closed` or `withdrawn` was judged as owed to the fold whenever its home's prose named it, and a cell
+  holding `\|` shifted every column after it.
 - `spec pointers`: a document named exactly is found in `specs/` or `guides/` before anywhere else in the
   root. A same-named file under `docs/` sorted first and a pointer's section was digested from it.
 

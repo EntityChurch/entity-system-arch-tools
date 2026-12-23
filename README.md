@@ -23,7 +23,9 @@ One functional core, commands as pathways into it:
 | `spec standards` | release-readiness / standards gate (**baseline-ratcheted** — see below) |
 | `spec coherence` | internal-consistency gate — reads each spec against itself |
 | `spec style` | naming-convention gate |
-| `spec check` | run both gates (exits non-zero on violations) |
+| `spec check` | run the three prose gates, `style`, `standards` and `coherence` (exits non-zero on violations) |
+
+These are the core commands; `spec --help` lists all of them, and `CHANGELOG.md` says when each arrived.
 
 Stdlib-only Python; the reader commands always exit 0, the gates exit non-zero on violations.
 
@@ -57,8 +59,8 @@ not substitution**; a reviewer still reads the diff.
 ## Usage
 
 ```
-make check CORPUS=/path/to/spec-repo         # run both gates locally
-make check-podman CORPUS=/path/to/spec-repo  # run both gates hermetically (one container)
+make check CORPUS=/path/to/spec-repo         # run the prose gates locally
+make check-podman CORPUS=/path/to/spec-repo  # run the prose gates hermetically (one container)
 make topology CORPUS=…                       # corpus graph
 make render SPEC=…                           # catalogs for one spec
 ```

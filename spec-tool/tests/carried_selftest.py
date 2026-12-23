@@ -69,6 +69,17 @@ text.
 nothing named here but E-10 and E-12a.
 """
 
+BACKLOG = """# B
+
+| id | kind | item | state | owner | vehicle | source |
+|---|---|---|---|---|---|---|
+| **B-1** | question | homed by its source | closed | arch | none | IDENTITY repair set |
+| **B-2** | defect | homed, state says withdrawn | withdrawn — a reason | arch | none | IDENTITY |
+| **B-3** | defect | homed, still open | open | arch | none | IDENTITY |
+| **B-4** | defect | the word closed in the item only, open | open | arch | none | closed in prose, IDENTITY |
+| **B-5** | question | an item holding an escaped \\| pipe | closed | arch | none | IDENTITY |
+"""
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     t, p = tmp / "T.md", tmp / "P.md"
@@ -114,6 +125,22 @@ with tempfile.TemporaryDirectory() as tmp:
     ids2 = [r["id"] for r in res2.get("rows", [])]
     ok("the id is the FIRST token (F214), never a seat id in the attribution",
        ids2 == ["F214"], ids2)
+
+    print("\na backlog's own state column")
+    bl = tmp / "B.md"
+    bl.write_text(BACKLOG, encoding="utf-8")
+    code3, res3 = carried.scan(bl, p, ["IDENTITY"])
+    by3 = {r["id"]: r for r in res3.get("rows", [])}
+    ok("a row whose state cell is `closed` is not judged",
+       by3.get("B-1", {}).get("state") == "closed", by3.get("B-1"))
+    ok("...nor one whose state is `withdrawn`, with a reason after it",
+       by3.get("B-2", {}).get("state") == "closed", by3.get("B-2"))
+    ok("an escaped pipe inside a cell is not a column: the state is still read",
+       by3.get("B-5", {}).get("state") == "closed", by3.get("B-5"))
+    ok("an open row is still judged", by3.get("B-3", {}).get("state") == "homed-not-carried",
+       by3.get("B-3"))
+    ok("the word in the home's prose is not a state: lowercase `closed` there closes nothing",
+       by3.get("B-4", {}).get("state") == "homed-not-carried", by3.get("B-4"))
 
     print("\ncould-not-look is not clean")
     code, res = carried.scan(t, p, ["NO-SUCH-HOME"])

@@ -27,8 +27,9 @@ What counts, strongest first:
 A row is **homed** when its home cell contains a `--home` term
 (CASE-SENSITIVE: homes write `IDENTITY 3.14`, and prose writes *the identity
 check* — case-insensitive matching homed a core row by its prose), and **closed** when the home — struck text removed —
-carries CLOSED, FOLDED, FIXED, WITHDRAWN or DECLINED. Closed rows are not
-judged.
+carries CLOSED, FOLDED, FIXED, WITHDRAWN or DECLINED, or when the table has a
+`state` column and the row's state is `closed` or `withdrawn`. Closed rows are
+not judged.
 
 Its blind spot, stated: a row whose home names the fold in words no `--home`
 term matches is not seen. A `--home` term that matches NO row exits 2: a scope
@@ -51,6 +52,7 @@ CLEAN, VIOLATIONS, CANNOT_LOOK = 0, 1, 2
 ROW_ID = re.compile(r"^\s*([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9.′]+)*)")
 STRUCK = re.compile(r"~~.*?~~")
 CLOSED = re.compile(r"\b(CLOSED|FOLDED|FIXED|WITHDRAWN|DECLINED)\b")
+STATE_CLOSED = re.compile(r"(closed|withdrawn)\b")  # a `state` cell, first word
 SECTION = re.compile(r"§\s*(\d+(?:\.\d+)*)")
 HEADING = re.compile(r"^(#{2,6})\s+(?:§\s*)?(\d+(?:\.\d+)*)[.\s]")
 
@@ -63,7 +65,10 @@ def cells(line: str) -> Optional[List[str]]:
     # tracker omit it. Requiring it ended the table at the first such row and
     # every row after it went unread — a could-not-look printing as clean.
     body = s[1:-1] if s.endswith("|") and len(s) > 1 else s[1:]
-    return [x.strip() for x in body.split("|")]
+    # An escaped `\|` is a pipe inside a cell (Markdown), never a column: splitting
+    # on it shifted every column after it, so a backlog row's `state` was read
+    # from its owner cell (B-347, 2026-12-22).
+    return [x.strip() for x in re.split(r"(?<!\\)\|", body)]
 
 
 def is_separator(c: List[str]) -> bool:
@@ -108,16 +113,23 @@ def scan(tracker: Path, proposal: Path, homes: List[str]) -> Tuple[int, dict]:
     rows = []
     lines = ttext.splitlines()
     home_at = None  # the current table's home column, from its header
+    state_at = None  # the current table's `state` column, where its header has one
     for lineno, line in enumerate(lines, 1):
         c = cells(line)
         if c is None:
-            home_at = None
+            home_at = state_at = None
             continue
         if is_separator(c):
             continue
         nxt = cells(lines[lineno]) if lineno < len(lines) else None
         if nxt is not None and is_separator(nxt):
             home_at = len(c) - 1  # a header: its LAST column is the home
+            # A backlog states its state in a column of its own (`spec docket`'s
+            # closed list). Reading closedness from the home alone judged a row
+            # whose state cell says `closed` (B-347, B-559 at the HOST-FILESYSTEM
+            # 0.8 fold, 2026-12-22).
+            low = [x.strip().lower() for x in c]
+            state_at = low.index("state") if "state" in low else None
             continue
         if home_at is None or len(c) <= home_at:
             continue
@@ -132,7 +144,8 @@ def scan(tracker: Path, proposal: Path, homes: List[str]) -> Tuple[int, dict]:
         if not any(t in home for t in terms):
             continue
         r = {"id": rid, "line": lineno, "home": home}
-        if CLOSED.search(live):
+        state = c[state_at] if state_at is not None and len(c) > state_at else ""
+        if CLOSED.search(live) or STATE_CLOSED.match(state):
             r["state"] = "closed"
         elif cites(ptext, rid):
             r["state"] = "carried"
