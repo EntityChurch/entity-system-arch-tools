@@ -21,7 +21,8 @@ WHAT IT DOES
    exists because the 11-25 replay (`docs/agents/INCIDENTS-AGAINST-THE-TOOLS.md`) found that no gate
    moved on either device incident, while the rule that carried the error was one added MUST line.
 4. Lists the terms `coined` finds new in each changed proposal, for review. Not gated: the replay
-   measured one relevant term among six to ten harmless ones.
+   measured one relevant term among six to ten harmless ones. A declared term the landed text already
+   uses is listed apart, as REDEFINES: a new sense for an existing word (keep DRAFT's *hold*, 12-19).
 5. Gates every changed guide on its own version: a guide carries a `**Version**` header, and a guide
    whose text changed moved it. The public surface promises guides are versioned by their header, and
    on 2026-12-08 35 of 36 carried none (arch B-478); a header nothing moves is a version nobody can pin.
@@ -29,6 +30,11 @@ WHAT IT DOES
    set. A version move is a changed obligation, and the fold checklist's *"every changed obligation has a
    CHANGELOG line"* was a checkbox: a fold went out without its line, caught by reading the list after
    the commit (arch, 2026-12-14, `EXTENSION-HOST-FILESYSTEM` 0.4).
+7. Gates every changed spec whose header version moved on every roster copy of that version saying the new
+   one (`spec roster`). A roster row is a copy of a header, and nothing moved the copies: at the
+   `EXTENSION-REVISION` 4.0 fold (2026-12-19) nine rows across three roster documents were stale, one of them
+   five versions behind, because `roster` ran only when someone remembered it. Scoped to the specs whose
+   version moved, so drift nobody touched is reported by `roster` and does not turn this red.
 
 EXIT
 
@@ -118,6 +124,23 @@ def guide_version_finding(old: Optional[str], new: Optional[str]) -> Optional[st
     if old is not None and old != new and header_version(old) == v:
         return "text changed, version still %s" % v
     return None
+
+
+def version_moved(old: Optional[str], new: Optional[str]) -> bool:
+    """Whether a spec's header version moved: a new spec with a version, or a changed one."""
+    v_new = header_version(new) if new is not None else None
+    return v_new is not None and v_new != (header_version(old) if old is not None else None)
+
+
+def roster_drift_for(findings: Dict[str, list], stem: str) -> List[str]:
+    """The roster's version-drift findings that name `stem`, as `doc:line text`. `findings` is
+    `spec roster --json`'s `findings` map, document -> list of findings."""
+    out = []
+    for doc, items in sorted(findings.items()):
+        for f in items:
+            if f.get("rule") == "roster-version-drift" and ("`%s`" % stem) in f.get("text", ""):
+                out.append("%s:%s %s" % (doc, f.get("line"), f.get("text", "")))
+    return out
 
 
 def changelog_finding(old: Optional[str], new: Optional[str], changelog_changed: bool) -> Optional[str]:
@@ -410,6 +433,7 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
                                                (" — " + why) if why else ""))
         if why:
             worst = max(worst, 1)
+    moved: List[str] = []
     if (root / "CHANGELOG.md").is_file():
         for p in by.get("spec", []):
             if not p.endswith(".md"):
@@ -423,6 +447,24 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
             why = changelog_finding(old, new, "CHANGELOG.md" in names)
             if why:
                 print("  %-11s changelog: %s — %s" % ("RED ", Path(p).name[:70], why))
+                worst = max(worst, 1)
+            if version_moved(old, new):
+                moved.append(Path(p).stem)
+    if moved and here == "entity-system-architecture":
+        import json
+        r = subprocess.run([sys.executable, str(CLI), "roster", "--json"], cwd=str(root),
+                           capture_output=True, text=True)
+        try:
+            findings = json.loads(r.stdout).get("findings", {})
+        except ValueError:
+            print("  %-11s roster: could not look (%s)" % ("RED ", (r.stderr or "no output").strip()[:120]))
+            worst = max(worst, CANNOT_LOOK)
+            findings = None
+        for stem in moved if findings is not None else []:
+            drift = roster_drift_for(findings, stem)
+            print("  %-11s roster: %s%s" % ("RED " if drift else "ok  ", stem,
+                                            (" — " + "; ".join(drift)) if drift else ", every copy says its version"))
+            if drift:
                 worst = max(worst, 1)
     for p in by.get("unclassified", []):
         print("  FLAG        unclassified path: %s — say which class it belongs to" % p)
@@ -473,9 +515,15 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
             r = subprocess.run([sys.executable, str(CLI), "coined", p, "--landed-root", str(core),
                                 "--landed-root", str(arch), "--glossary", str(gloss), "--owed"],
                                cwd=str(root), capture_output=True, text=True)
-            terms = [t for t in r.stdout.split("\n") if t.strip()]
+            lines = [t for t in r.stdout.split("\n") if t.strip()]
+            redef = [t[len("REDEFINES "):] for t in lines if t.startswith("REDEFINES ")]
+            terms = [t for t in lines if not t.startswith("REDEFINES ")]
             print("  %-60s %d: %s" % (Path(p).name[:60], len(terms), ", ".join(terms[:12])
                                       + (" …" if len(terms) > 12 else "")))
+            # A declared term the landed text already uses: few, and each one is either a
+            # landed word declared needlessly or a new sense for an existing word (12-19).
+            if redef:
+                print("  %-60s REDEFINES a landed word: %s" % ("", ", ".join(redef)))
 
     print("\n%s" % {0: "preflight: green.", 1: "preflight: RED — a gate above failed.",
                      2: "preflight: COULD NOT LOOK — a gate above checked nothing."}[min(worst, 2)])

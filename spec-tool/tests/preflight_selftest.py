@@ -125,6 +125,27 @@ check(preflight.changelog_finding(None, S1, False) == "version (new) -> 3.17, CH
       "a new spec needs its changelog line")
 check(preflight.changelog_finding(S1, None, False) is None, "a removed spec is not this rule's")
 
+print("roster copies of a moved version")
+check(preflight.version_moved(S1, S2), "a version that moved is a move")
+check(not preflight.version_moved(S1, S3), "a reworded spec is not a move")
+check(preflight.version_moved(None, S1), "a new spec with a version is a move")
+check(not preflight.version_moved(S1, None), "a removed spec is not a move")
+F = {"ROADMAP-EXTENSIONS.md": [
+        {"rule": "roster-version-drift", "line": 52,
+         "text": "`EXTENSION-REVISION` roster says v3.20; the spec header says v4.0"},
+        {"rule": "roster-version-drift", "line": 57,
+         "text": "`EXTENSION-QUERY` roster says v1.12; the spec header says v1.13"}],
+     "specs/SYSTEM-ARCHITECTURE.md": [
+        {"rule": "roster-version-drift", "line": 451,
+         "text": "`EXTENSION-REVISION` roster says v3.18; the spec header says v4.0"},
+        {"rule": "roster-other", "line": 9, "text": "`EXTENSION-REVISION` something else"}]}
+check(len(preflight.roster_drift_for(F, "EXTENSION-REVISION")) == 2,
+      "every copy of the moved spec is reported, in every roster document, and only drift")
+check(preflight.roster_drift_for(F, "EXTENSION-TREE") == [],
+      "drift of another spec is not this spec's (the gate does not go red on debt nobody touched)")
+check(preflight.roster_drift_for(F, "EXTENSION-REVISION")[0].startswith("ROADMAP-EXTENSIONS.md:52 "),
+      "a finding names its document and line")
+
 if FAILED:
     print("\n%d FAILED" % len(FAILED))
     sys.exit(1)

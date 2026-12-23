@@ -141,6 +141,30 @@ def run():
         check("held" not in terms and "group" not in terms,
               "a word seen only inside a coined phrase is reported as the phrase")
 
+        print("a declared term the landed text already has (keep DRAFT Am. 5, 12-19)")
+        redef = write(base, "p/REDEFINE.md", """# Proposal
+**Terms:** hold — a pass that stores another peer's copy
+**Terms:** frobnicate — a word nobody has
+The keeper may hold a copy. A hold is cheap.
+""")
+        write(landed, "guides/GUIDE.md", "A peer may hold a copy of anything.\n")
+        code, res = coined.scan([redef], [landed])
+        r = res["proposals"][0]["redefines"]
+        check(code == 1, "a declaration of a landed word fails the gate")
+        check([x["term"] for x in r] == ["hold"],
+              "the landed word is reported, the new word is not")
+        code, res = coined.scan([redef], [landed], stop=set(),
+                                glossaries=[write(base, "g/GLOSSARY.md", "### hold\n")])
+        check([x["term"] for x in res["proposals"][0]["redefines"]] == ["hold"],
+              "a glossary entry for a landed word does not excuse a second sense of it")
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            coined.main([str(redef), "--landed-root", str(landed), "--owed"])
+        check("REDEFINES hold" in buf.getvalue().splitlines(),
+              "--owed prints a redefinition, so preflight can list it")
+        (landed / "guides/GUIDE.md").unlink()
+
         print("threshold")
         code, _ = coined.scan([prop], [landed], minimum=5)
         check(code == 0, "below --min is not a candidate")

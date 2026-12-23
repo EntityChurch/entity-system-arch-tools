@@ -3,7 +3,8 @@
 
     spec coined PROPOSAL.md --landed-root ../entity-core-protocol --landed-root .
     spec coined PROPOSAL.md ... --gate        # 0 clean · 1 undeclared terms · 2 could-not-look
-    spec coined PROPOSAL.md ... --owed        # the undeclared terms, one per line
+    spec coined PROPOSAL.md ... --owed        # the undeclared terms, one per line, then
+                                              # each redefinition as `REDEFINES <term>`
     spec coined PROPOSAL.md ... --json
 
 WHY THIS EXISTS
@@ -47,6 +48,16 @@ the proposal introducing it is accepted and its entry lands in the glossary
 §3.3). Until 2026-11-14 a declaration made the gate green, and `-H` DRAFT 5
 declared four new concepts to pass it (arch AUDIT-11-14-c, G-1). **The cheap move
 is now to drop the word and use the landed one.**
+
+**A declaration of a word the landed text already uses is a finding too** (REDEFINES).
+A lexical detector cannot see an ordinary word given a new technical sense: *hold* and
+*adopt* occur in the landed text as English, so keep DRAFT Am. 5's coined *hold* (for
+the core's *cached remote data*) and *adopt* (for its *authoritative data*) were never
+candidates, and their **Terms:** lines declared them past every review (arch, 12-19).
+The declaration is the one place the new sense is visible, so it is checked there: a
+declared term the landed text already uses, and the glossary does not define, is either the landed word in
+its landed sense, which needs no declaration, or a new sense for an existing word,
+which needs a different word.
 
 The detector is lexical, so it has false positives — ordinary phrases the landed
 text happens never to use. Those go in the stoplist, which is one reviewed file
@@ -129,6 +140,17 @@ def declared_terms(text: str) -> Set[str]:
                 terms.update("%s %s" % (a, b) for a, b in zip(words, words[1:])
                              if a not in STOPWORDS and b not in STOPWORDS)
     return terms
+
+
+def declared_heads(text: str) -> Set[str]:
+    """Each declared term whole, as declared: the words a REDEFINES check compares."""
+    heads: Set[str] = set()
+    for line in _TERM_LINE.findall(text):
+        for part in line.split("—")[0].split(","):
+            words = _WORD.findall(part.strip().strip("*_`'\"").strip().lower())
+            if words:
+                heads.add(" ".join(words))
+    return heads
 
 
 def is_declared(candidate: str, terms: Set[str]) -> bool:
@@ -226,8 +248,16 @@ def scan(proposals: List[Path], roots: List[Path], minimum: int = DEFAULT_MIN,
         # A declaration adopts nothing: an awaiting term fails the gate as an
         # undeclared one does, and is reported apart so the author's intent shows.
         undeclared_total += len(undeclared) + len(declared)
+        # A declaration of a word the landed text already uses: the landed sense needs
+        # no declaration, and a new sense needs another word. A glossary entry does not
+        # excuse it: the glossary holds the landed sense (keep DRAFT's *keeper* against
+        # GROUP §4.2's), and a term this proposal coined has no landed uses until it folds.
+        redefines = [{"term": t, "landed": landed[t]}
+                     for t in sorted(declared_heads(text)) if landed[t]]
+        undeclared_total += len(redefines)
         report["proposals"].append({"path": str(p), "declared_terms": sorted(terms),
-                                    "undeclared": undeclared, "declared": declared})
+                                    "undeclared": undeclared, "declared": declared,
+                                    "redefines": redefines})
     return (1 if undeclared_total else 0), report
 
 
@@ -270,6 +300,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         for p in res["proposals"]:
             for u in p["undeclared"]:
                 print(u["term"])
+            for r in p["redefines"]:
+                print("REDEFINES %s" % r["term"])
     else:
         print("landed text: %d file(s); candidate = ≥%d uses here, 0 in landed text, "
               "not in the glossary or the stoplist" % (res["landed_files"], res["minimum"]))
@@ -283,9 +315,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             for d in p["declared"]:
                 print("  AWAITING   %4d  %s   (declared; adopted on acceptance)"
                       % (d["count"], d["term"]))
+            for r in p["redefines"]:
+                print("  REDEFINES  %4d  %s   (declared, and already a landed word: use it "
+                      "in its landed sense undeclared, or choose another word)"
+                      % (r["landed"], r["term"]))
         n = sum(len(p["undeclared"]) for p in res["proposals"])
         w = sum(len(p["declared"]) for p in res["proposals"])
-        print("\n%d undeclared term(s), %d awaiting acceptance." % (n, w))
+        r = sum(len(p["redefines"]) for p in res["proposals"])
+        print("\n%d undeclared term(s), %d awaiting acceptance, %d redefining a landed word."
+              % (n, w, r))
     return code if args.gate else 0
 
 
