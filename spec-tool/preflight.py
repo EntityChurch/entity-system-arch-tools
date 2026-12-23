@@ -169,6 +169,26 @@ def needs_pointers(by: Dict[str, List[str]]) -> bool:
     return "spec" in by or "guide" in by
 
 
+TIER0 = ("AGENTS.md", "AGENTS-STANDARD.md", "CLAUDE.md")
+
+
+def tracking_gates(names: List[str], root: Path) -> List[str]:
+    """The tracking gates a change needs, run only where their home exists.
+
+    `guidance` when a file under an indexed directory or a tier-0 file changes: G-8 closed the
+    unlisted-file gap on 11-16 with the gate in hand, and by 12-05 68 dated documents were unlisted
+    again — red, and outside preflight, so unread. `docket` when `docs/status/` changes and a backlog
+    exists: the homes it reads are edited there, and a duplicate or a dead vehicle is caught at the
+    commit that makes it (arch `AUDIT-2026-12-05-a-…` T31, §A8)."""
+    out = []
+    if (root / "docs/status/INDEX.md").is_file() and any(
+            n.startswith(("docs/status/", "docs/agents/")) or n in TIER0 for n in names):
+        out.append("guidance")
+    if (root / "docs/status/BACKLOG.md").is_file() and any(n.startswith("docs/status/") for n in names):
+        out.append("docket")
+    return out
+
+
 def run_gate(label: str, args: List[str], cwd: Path, env: Optional[Dict[str, str]] = None) -> int:
     import os
     e = dict(os.environ)
@@ -268,6 +288,12 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
             worst = max(worst, run_gate("standards --scope published-narrative (%d changed)" % len(published),
                                         ["standards", "--scope", "published-narrative"]
                                         + [x for p in published for x in ("--root", p)], root))
+    for g in tracking_gates(names, root):
+        if g == "guidance":
+            worst = max(worst, run_gate("guidance --gate (indexes and tier-0 caps)", ["guidance", "--gate"], root))
+        else:
+            worst = max(worst, run_gate("docket --gate (every open item, one home)",
+                                        ["docket", "--proposal-root", str(core), "--gate"], root))
     gloss = Path(a.glossary).resolve() if a.glossary else arch / "glossary" / "GLOSSARY.md"
     if "glossary" in by:
         worst = max(worst, run_gate("glossary --gate", ["glossary", "--glossary", str(gloss), "--landed-root",

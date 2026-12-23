@@ -49,6 +49,19 @@ check(preflight.needs_pointers({"spec": ["specs/ENTITY-CORE-PROTOCOL.md"]}), "a 
 check(preflight.needs_pointers({"guide": ["guides/G.md"]}), "a guide edit runs pointers")
 check(not preflight.needs_pointers({"internal": ["docs/status/X.md"]}), "an internal edit does not")
 
+print("tracking gates")
+import tempfile  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    r = Path(td)
+    check(preflight.tracking_gates(["docs/status/X.md"], r) == [], "no INDEX, no backlog: neither gate (could not look is not a commit's fault)")
+    (r / "docs/status").mkdir(parents=True)
+    (r / "docs/status/INDEX.md").write_text("x")
+    check(preflight.tracking_gates(["docs/status/HANDOFF-x.md"], r) == ["guidance"], "a dated doc runs guidance (the 68-unlisted incident)")
+    check(preflight.tracking_gates(["AGENTS.md"], r) == ["guidance"], "a tier-0 edit runs guidance (its byte cap)")
+    check(preflight.tracking_gates(["specs/X.md"], r) == [], "a spec edit runs neither")
+    (r / "docs/status/BACKLOG.md").write_text("x")
+    check(preflight.tracking_gates(["docs/status/TRACKER-entity-x.md"], r) == ["guidance", "docket"], "a tracker edit runs both")
+    check(preflight.tracking_gates(["docs/agents/GATES.md"], r) == ["guidance"], "docs/agents runs guidance only")
 print("blocks")
 lines = DOC.splitlines()
 bl = preflight.blocks(lines)

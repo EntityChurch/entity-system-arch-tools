@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""docket self-test — the founding incident, both directions, and every finding.
+
+The duplicate key is replayed on the three real rows it was built for: the
+core backlog's X-7 and X-8 and the ledger's D-05f-1, verbatim from the arch
+tree before and at the second X-8 filing (`418ddec`). It must pair D-05f-1 with
+X-8 and must NOT pair either with X-7, which shares only the section.
+"""
+
+import io
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import docket  # noqa: E402
+
+FAILED = []
+
+
+def check(cond, msg):
+    if not cond:
+        FAILED.append(msg)
+        print("  FAIL %s" % msg)
+    else:
+        print("  ok   %s" % msg)
+
+
+X7 = ("core §9.5a/§6.10 vs NTS §4.9 | core requires a marker-aware listing filter with no "
+      "normative home (its §6.3 and §1.2a citations dangle); NTS keeps the tree layer "
+      "type-blind | go/rust/py bind + filter at the tree handler and unbind at revision "
+      "apply; keystone 44 bind, forth and smalltalk unbind (get 404), scored WARN | "
+      "core_tree_delete_1 FAILs a")
+X8 = ("core §9.5a | vector needs 4xx from an op a core peer answers 501 | oracle text | — | "
+      "T1 | re-target. 11-06 d: both *_malformed_*_total checks SKIP at 5 of 5 keystone M1 "
+      "(501) — skips count as failures")
+D05F1 = ("⛔ CORE-PARAMS-PATH-TOTAL-1 (§9.5a) cannot be passed by a conformant core peer. "
+         "It drives tree:extract (and names :merge), both EXTENSION-TREE §9 ops; a core peer "
+         "must answer 501 unsupported_operation (§3.3) and the vector requires 4xx. Fix: a "
+         "core proposal moving or re-scoping it to the ops that carry a params path. Scored "
+         "OUT under core until then")
+
+
+def replay():
+    print("replay: the X-8 / D-05f-1 incident")
+    items = [docket.Item("seat", "core-backlog", "X-7", X7, 79),
+             docket.Item("seat", "core-backlog", "X-8", X8, 87),
+             docket.Item("seat", "ledger", "D-05f-1", D05F1, 13003)]
+    pairs = {(d["a"], d["b"]) for d in docket.duplicates(items)}
+    check(("core-backlog:X-8", "ledger:D-05f-1") in pairs, "D-05f-1 pairs with X-8")
+    check(not any("X-7" in a or "X-7" in b for a, b in pairs),
+          "X-7 pairs with neither (it shares only §9.5a)")
+    linked = [docket.Item("seat", "ledger", "D-05f-1", D05F1 + " — this is X-8", 1),
+              docket.Item("seat", "core-backlog", "X-8", X8, 2)]
+    check(docket.duplicates(linked) == [], "a row that already cites the other is not reported")
+
+
+BACKLOG = """# BACKLOG
+
+## Open
+
+| id | kind | item | state | owner | vehicle | source |
+|---|---|---|---|---|---|---|
+| **B-1** *(was X-8)* | defect | core §9.5a vector needs 4xx from an op a core peer answers 501 | open | arch | none | core backlog X-8 |
+| **B-2** | gate | a gate | open | arch-tools | — | audit |
+| **B-2** | gate | the same id again | open | arch-tools | — | audit |
+| **B-3** | wish | an unknown kind | open | arch | — | audit |
+| **B-4** | fold | carried by a folded draft | ruled | arch | `PROPOSAL-GONE-ONE` B2 | audit |
+| **B-5** | fold | carried by a live draft | open | arch | `PROPOSAL-LIVE` | audit |
+| **B-6** | defect | §9.5a, something else entirely | open | arch | — | audit |
+| **B-7** | blocker | short row | open |
+| **B-10** | question | quotes a table: a \\| b \\| c | open | arch | none | map |
+| **B-9** *(was X-8 · D-05f-1)* | defect | the same item, migrated from a second home | open | arch | none | ledger |
+
+## Closed
+
+| id | kind | item | state | owner | vehicle | source |
+|---|---|---|---|---|---|---|
+| **B-8** | fold | landed | closed | arch | `PROPOSAL-GONE-ONE` | audit |
+"""
+
+APPS = """# TRACKER — entity-apps
+
+## Open asks
+
+| id | ask | state |
+|---|---|---|
+| A-1 | CORE-PARAMS-PATH-TOTAL-1 (§9.5a): a core peer must answer 501 and the vector requires 4xx | ⬜ open |
+| A-2 | something they answered | ✅ answered 12-01 |
+| A-4 ✅ CLOSED 11-03 — reply received | closed in the id cell | — |
+| ~~A-3~~ | struck | — |
+| B-9 | a row in the backlog's namespace | open |
+
+## Closed
+
+| id | ask | state |
+|---|---|---|
+| A-0 | old | ✅ |
+"""
+
+PROPOSAL = """# PROPOSAL-LIVE
+
+## 7. Open questions
+
+| id | question | leaning |
+|---|---|---|
+| Q1 | is it open? | yes |
+| Q2 | was it answered? | ✅ answered in §3 |
+| ~~Q3~~ | struck | — |
+
+| a question with no id in a table | — | — |
+
+## 8. Other
+| Q9 | not under an open heading | — |
+"""
+
+
+def build(base: Path, with_backlog=True) -> Path:
+    root = base / "entity-system-architecture"
+    st = root / "docs/status"
+    st.mkdir(parents=True)
+    if with_backlog:
+        (st / "BACKLOG.md").write_text(BACKLOG, encoding="utf-8")
+    (st / "TRACKER-entity-apps.md").write_text(APPS, encoding="utf-8")
+    (st / "TRACKER-entity-core-go.md").write_text(
+        "# TRACKER — go\n\n## Pass 2026-11-28\n\n| A-28a-1 | a ruling | owed by arch |\n",
+        encoding="utf-8")
+    (st / "TRACKER-THE-CORE-AUDIT-BACKLOG.md").write_text("# not a seat\n", encoding="utf-8")
+    act = root / "docs/proposals/active/extensions"
+    act.mkdir(parents=True)
+    (act / "PROPOSAL-LIVE.md").write_text(PROPOSAL, encoding="utf-8")
+    imp = root / "docs/proposals/implemented/core"
+    imp.mkdir(parents=True)
+    (imp / "PROPOSAL-GONE-ONE-WITH-A-LONG-TAIL.md").write_text("# gone\n", encoding="utf-8")
+    return root
+
+
+def scan_fixture():
+    print("scan: every finding, and what it must not report")
+    with tempfile.TemporaryDirectory() as td:
+        root = build(Path(td))
+        code, res = docket.scan(root, [])
+        rules = {(f["rule"], f["id"]) for f in res["findings"]}
+        check(code == 1, "findings make the scan exit 1")
+        check(("id-collision", "B-2") in rules, "a backlog id on two rows")
+        check(("backlog-vocab", "B-3") in rules, "an unknown kind is an error")
+        check(("backlog-vocab", "B-7") in rules, "a short row is reported, not skipped")
+        check(not any(f["id"] == "B-10" for f in res["findings"]),
+              "an escaped pipe inside a cell does not split it")
+        check(("dead-vehicle", "B-4") in rules, "a ruled row whose draft is implemented (prefix stem)")
+        check(("dead-vehicle", "B-5") not in rules, "a live draft is not dead")
+        check(("dead-vehicle", "B-8") not in rules, "a closed row is never a dead vehicle")
+        check(("journal-tracker", "-") in rules
+              and any(f["where"] == "entity-core-go" for f in res["findings"]
+                      if f["rule"] == "journal-tracker"),
+              "a tracker with no open-asks section is a journal")
+        check(not any(f["where"] == "THE-CORE-AUDIT-BACKLOG" for f in res["findings"]),
+              "a subject tracker is not read as a seat")
+        check(("closed-in-open", "A-2") in rules, "a closed row under Open asks")
+        check(("closed-in-open", "A-4") in rules, "a row closed in its id cell (BRT-2's shape)")
+        check(any(f["rule"] == "id-collision" and f["where"] == "entity-apps" and f["id"] == "B-9"
+                  for f in res["findings"]), "a seat row in the B- namespace")
+        check(any(f["rule"] == "id-collision" and f["where"] == "backlog" and f["id"] == "B-9"
+                  and "X-8" in f["msg"] for f in res["findings"]),
+              "two live rows carrying one old id (X-8) are one item filed twice")
+        seat_ids = {i["id"] for i in res["seats"]}
+        check(seat_ids == {"A-1", "B-9"}, "seat asks: live rows only, struck and Closed skipped (%s)"
+              % sorted(seat_ids))
+        q = {(i["where"], i["id"]) for i in res["questions"]}
+        check(q == {("PROPOSAL-LIVE", "Q1"), ("PROPOSAL-LIVE", "#4")},
+              "questions: open rows under an open heading only (%s)" % sorted(q))
+        b1 = [i for i in res["backlog"] if i["id"] == "B-1"][0]
+        check(b1["aliases"] == ["X-8"], "the old id is kept as an alias")
+        check(b1["owner"] == "arch", "the owner is read (who it waits on)")
+        pairs = {(d["a"], d["b"]) for d in res["duplicates"]}
+        check(("B-1", "entity-apps:A-1") in pairs, "a backlog row and a seat ask on one subject")
+        check(not any("B-6" in a or "B-6" in b for a, b in pairs),
+              "a shared section alone is not a duplicate")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = docket.main(["--root", str(root)])
+        check(rc == 0, "reader mode exits 0 with findings")
+        check("BACKLOG · defect" in out.getvalue(), "the docket prints by kind")
+        with redirect_stdout(io.StringIO()):
+            rc = docket.main(["--root", str(root), "--gate"])
+        check(rc == 1, "--gate exits 1")
+
+    with tempfile.TemporaryDirectory() as td:
+        root = build(Path(td), with_backlog=False)
+        with redirect_stdout(io.StringIO()):
+            rc = docket.main(["--root", str(root), "--gate"])
+        check(rc == 2, "no BACKLOG.md is could-not-look (2), never a pass")
+        with redirect_stdout(io.StringIO()):
+            rc = docket.main(["--root", str(root)])
+        check(rc == 2, "could-not-look is 2 in reader mode too")
+    with tempfile.TemporaryDirectory() as td:
+        with redirect_stdout(io.StringIO()):
+            rc = docket.main(["--root", td])
+        check(rc == 2, "no docs/status is could-not-look")
+
+
+RUST = """# TRACKER — rust
+
+## §2 What this seat is owed by arch, ranked
+
+1. ~~**`RS-7`**~~ ✅ ruled 2026-09-30. Owed: DELIVERY.
+2. **`RS-2`** — rides the operator's question.
+3. A ruling with no id of its own.
+
+| The | first cell is a word, not an id | open |
+
+| `RS-11` | a backticked id | open |
+| _(none yet)_ | | |
+| — | none — nothing has passed either way | — |
+
+## §3 What they have given us, unasked — a tracker that only counts what we owe reads as a grievance
+
+| A gift | not an ask | — |
+
+## §4 Findings arch HOLDS
+
+- **`RS-9`** — not under an open heading.
+"""
+
+LISTED = """# PROPOSAL-LISTED
+
+## 11. Open / deferred
+
+1. **O3 — deepening a shallow import.** open
+2. ~~**O4**~~ moved.
+- a question with no id
+"""
+
+
+def real_run_defects():
+    print("real run, 2026-12-05: the three defects the first run on the arch tree showed")
+    with tempfile.TemporaryDirectory() as td:
+        root = build(Path(td))
+        st = root / "docs/status"
+        (st / "TRACKER-entity-core-rust.md").write_text(RUST, encoding="utf-8")
+        (root / "docs/proposals/active/extensions/PROPOSAL-LISTED.md").write_text(LISTED, encoding="utf-8")
+        code, res = docket.scan(root, [])
+        rust = {i["id"] for i in res["seats"] if i["where"] == "entity-core-rust"}
+        check(rust == {"RS-2", "#3", "#4", "RS-11"},
+              "a numbered list and an id-less row under an open heading are read (%s)" % sorted(rust))
+        check("The" not in rust, "a capitalised word is not an id")
+        check(any(f["rule"] == "closed-in-open" and f["id"] == "RS-7" for f in res["findings"]),
+              "a struck list item under an open heading is closed-in-open")
+        q = {i["id"] for i in res["questions"] if i["where"] == "PROPOSAL-LISTED"}
+        check(q == {"O3", "#3"}, "a draft's listed questions are read, struck ones skipped (%s)" % sorted(q))
+    a = docket.Item("seat", "x", "BRO-5", "see §4 and §6 of one guide", 1)
+    b = docket.Item("seat", "y", "BRO-6", "see §4 and §6 of another", 2)
+    check(docket.duplicates([a, b]) == [], "bare top-level sections are not a key (§4, §6)")
+    c = docket.Item("backlog", "BACKLOG", "B-1", "rides `PROPOSAL-POST-0.8.3.31-A-X` · board §0.0b", 1)
+    d = docket.Item("backlog", "BACKLOG", "B-2", "see `PROPOSAL-POST-0.8.3.33-K-Y` · board §0.0c", 2)
+    check(docket.duplicates([c, d]) == [], "a shared stem prefix and the ledger's §0.x are not keys")
+    h = docket.Item("backlog", "BACKLOG", "B-3", "board block §0d, see §0f", 1)
+    i = docket.Item("backlog", "BACKLOG", "B-4", "another row of §0d, see §0f", 2)
+    check(docket.duplicates([h, i]) == [], "a board's §0d / §0f are not keys")
+    e = docket.Item("backlog", "BACKLOG", "B-7", "core §5.4 is_peer_id_min → delete the MAY. Adjacent impl bug → I-3", 1)
+    f = docket.Item("backlog", "BACKLOG", "B-18", "rust is_peer_id_min requires 46 chars", 2, aliases=("I-3",))
+    check(docket.duplicates([e, f]) == [], "a row naming the other's OLD id is already linked")
+    g = docket.Item("backlog", "BACKLOG", "B-8", "core is_peer_id_min also → I-30", 3)
+    check(len(docket.duplicates([g, f])) == 1, "…but I-30 is not I-3 (boundary)")
+
+
+def main():
+    replay()
+    scan_fixture()
+    real_run_defects()
+    if FAILED:
+        print("docket selftest: %d FAILED" % len(FAILED))
+        return 1
+    print("docket selftest: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
