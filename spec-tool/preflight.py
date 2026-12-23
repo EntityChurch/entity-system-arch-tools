@@ -328,6 +328,15 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
             worst = max(worst, run_gate("standards --scope published-narrative (%d changed)" % len(published),
                                         ["standards", "--scope", "published-narrative"]
                                         + [x for p in published for x in ("--root", p)], root))
+    # The design contract (DC-1…DC-20) has bound every core proposal since 2026-11-12 and nothing checked it: `-I`
+    # folded a rule no counterparty observes (DC-10) with no grading at all. Gated, on the core proposals this change
+    # touches, so a proposal is graded when it is next written to and the untouched ones are not held hostage.
+    if here == "entity-core-protocol":
+        graded = [p for p in props_all if Path(p).name.startswith("PROPOSAL-") and (root / p).exists()]
+        if graded:
+            worst = max(worst, run_gate("contract --gate (%d core proposal(s): counterparty and grading)" % len(graded),
+                                        ["contract", "--proposal-root", str(root), "--gate"]
+                                        + [str(root / p) for p in graded], root))
     for g in tracking_gates(names, root):
         if g == "guidance":
             worst = max(worst, run_gate("guidance --gate (indexes and tier-0 caps)", ["guidance", "--gate"], root))

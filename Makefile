@@ -204,6 +204,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/hygiene_selftest.py
 	@$(PYTHON) spec-tool/tests/homed_selftest.py
 	@$(PYTHON) spec-tool/tests/secmodel_selftest.py
+	@$(PYTHON) spec-tool/tests/contract_selftest.py
 	@$(PYTHON) spec-tool/tests/scenarios_selftest.py
 	@$(PYTHON) spec-tool/tests/sdksync_selftest.py
 	@$(PYTHON) spec-tool/tests/pointers_selftest.py
