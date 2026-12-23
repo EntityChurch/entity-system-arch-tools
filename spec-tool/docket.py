@@ -48,6 +48,14 @@ WHAT IT CHECKS (each is a finding under --gate)
                       cannot be read without replaying its history.
   closed-in-open      a seat tracker row under an open section that is marked
                       closed. The first row a grep returns is then the stale one.
+  closed-in-history   a seat tracker row under an open section whose id the
+                      tracker's own history closes: the LAST row below that
+                      names it (alone, in a list, or inside a range such as
+                      `A-01a-1..3` or `A-27k-1 … A-27k-4`) has a closing state.
+                      The 12-05 migration closed the first id of
+                      `| A-28e-1, A-28e-2 | … | superseded |` and carried the
+                      second as open — 13 asks at go, already answered or
+                      withdrawn, that the next packet would have asked about.
 
   REVIEW, never gated until its noise is measured: --dups. Two live items, under
   different ids, sharing a strong key (a hyphenated check id, a three-part snake
@@ -112,7 +120,10 @@ SEAT_CLOSED = re.compile(
 
 Q_HEADING = re.compile(
     r"^#{1,4}\s.*\b(open questions?|open\s*/\s*deferred|open items|"
-    r"the holes|unresolved)\b", re.I)
+    r"the holes|unresolved)\b"
+    # A heading that is only "Open" (`## 6. Open`): the workload draft's, and
+    # read as empty, two backlog rows closed into it vanished (12-06).
+    r"|^#{1,4}\s+(?:§\s*)?(?:[\d.]+\.?\s+)?open\s*$", re.I)
 Q_ANSWERED = re.compile(r"✅|\b(answered|ANSWERED|RULED|moved|Moved|MOVED)\b")
 
 STRONG = (re.compile(r"\b[A-Z]{2,}(?:-[A-Z]{2,})+-\d+\b"),
@@ -255,12 +266,53 @@ def seat_trackers(status: Path) -> List[Path]:
                   if not p.name.startswith("TRACKER-THE-"))
 
 
+# A history row's state cell closes the ids in its first cell. Lower case too:
+# the passes write `**withdrawn**`, `**answered** by -27-e`. A negated word
+# (`unanswered`, `not done`) is not a close.
+HISTORY_CLOSED = re.compile(
+    r"✅|(?<![A-Za-z])(closed|answered|folded|withdrawn|declined|done|discharged|"
+    r"superseded|disposed|retired)\b", re.I)
+NEGATED = re.compile(r"(?:\bnot|\bnever|\bun)\s*$", re.I)
+# `A-01a-1..3` · `A-27k-1 … A-27k-4` · `A-28g-1…3` · `A-1–3`: the prefix, a
+# first number, and an optional last number with or without the prefix again.
+# Never stop inside an id: `A-5-9` is not `A-5`.
+ID_RANGE = re.compile(
+    r"\b([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*?-)(\d+)"
+    r"(?:\s*(?:…|\.\.\.?|–)\s*(?:\1)?(\d+))?(?![A-Za-z0-9]|-[A-Za-z0-9])")
+
+
+# `⚠ ANSWERED IN PART` (generator GN-3), `HALF-DISCHARGED`: a part is not a close.
+PARTIAL = re.compile(r"\bin part\b|\bpartly\b|\bpartial(?:ly)?\b|\bhalf\b", re.I)
+
+
+def history_closes(state: str) -> bool:
+    if PARTIAL.search(state):
+        return False
+    for m in HISTORY_CLOSED.finditer(state):
+        if not NEGATED.search(state[:m.start()].replace("*", "")):
+            return True
+    return False
+
+
+def ids_in(cell: str) -> List[str]:
+    out = []
+    for m in ID_RANGE.finditer(cell.replace("`", "").replace("*", "").replace("~", "")):
+        pre, a, b = m.group(1), int(m.group(2)), m.group(3)
+        last = int(b) if b else a
+        if last < a or last - a > 50:
+            last = a
+        out += ["%s%d" % (pre, k) for k in range(a, last + 1)]
+    return out
+
+
 def read_tracker(path: Path) -> Tuple[List[Item], List[dict], bool]:
     seat = path.stem[len("TRACKER-"):]
     text = path.read_text(encoding="utf-8")
     has_open = any(OPEN_HEADING.match(l) for l in text.splitlines())
     items, findings = [], []
+    open_lines = set()
     for n, rid, body, struck, _form in section_items(text, OPEN_HEADING):
+        open_lines.add(n)
         if rid.lower() in ("id", "ask", "packet"):
             continue
         if struck or SEAT_CLOSED.search(body):
@@ -268,7 +320,27 @@ def read_tracker(path: Path) -> Tuple[List[Item], List[dict], bool]:
                                "marked closed under an open section — move it to Closed"))
             continue
         items.append(Item("seat", seat, rid, _plain(body), n))
-    return items, findings, has_open
+    # The last row outside the open sections that names an id is its history's
+    # verdict on it.
+    last: Dict[str, Tuple[int, bool, str]] = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if n in open_lines:
+            continue
+        c = cells(line)
+        if not c or len(c) < 2 or is_separator(c) or STRUCK.match(c[0]):
+            continue
+        for rid in ids_in(c[0]):
+            last[rid] = (n, history_closes(c[-1]), c[-1])
+    live = []
+    for it in items:
+        h = last.get(it.id)
+        if h and h[1]:
+            findings.append(_f("closed-in-history", seat, it.id, it.line,
+                               "open here, but the row at L%d closes it (%s) — move it to Closed"
+                               % (h[0], _plain(h[2])[:60])))
+            continue
+        live.append(it)
+    return live, findings, has_open
 
 
 # ------------------------------------------------------ the proposal questions

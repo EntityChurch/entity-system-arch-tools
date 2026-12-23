@@ -331,7 +331,9 @@ def scan_seat(name: str, root: Path, spec: dict) -> dict:
                 rel = str(p.relative_to(root))
             except ValueError:
                 continue
-            if any(s in rel for s in skip):
+            # `/target/` must match a top-level `target/`: compare against the
+            # path with a leading slash (B-189: 493 vendored files were counted).
+            if any(s in "/" + rel.replace("\\", "/") for s in skip):
                 continue
             files += 1
             try:

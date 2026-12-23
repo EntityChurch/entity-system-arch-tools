@@ -265,10 +265,87 @@ def real_run_defects():
     check(len(docket.duplicates([g, f])) == 1, "…but I-30 is not I-3 (boundary)")
 
 
+GO_HISTORY = """# TRACKER — go
+
+## Open asks
+
+| id | ask | state |
+|---|---|---|
+| A-28e-1 | revert | filed (as last rowed, L20) |
+| A-28e-2 | remove at the fold | filed (as last rowed, L21) |
+| A-01a-2 | inside a `..` range | filed |
+| A-27k-3 | inside a `…` range | filed |
+| G-20b-4 | inside a `…3` range | ⛔ owed |
+| A-25a-1 | still unanswered | filed |
+| GN-3 | answered in part | filed |
+| A-9-1 | closed, then re-opened | filed |
+| A-7-1 | a struck close is history, not a verdict | filed |
+
+## Closed
+
+| id | ask | state |
+|---|---|---|
+
+# History
+
+| A-28e-1, A-28e-2 | (revert; remove at the fold) | **superseded** by A-28g-1…3 |
+| A-01a-1..3, A-01d-1..3 | rulings | **answered** by `-01-e` — closed |
+| A-27k-1 … A-27k-4 | builds | **answered** by go `-27-e` |
+| G-20b-1…6 | (above) | ✅ **ruled** in `-20-e` §1 |
+| A-25a-1 | asked | **open**, unanswered in `-25-a`…`-25-j` |
+| GN-3 | asked | ⚠ ANSWERED IN PART |
+| A-9-1 | asked | **withdrawn** |
+| A-9-1 | asked again | **filed** |
+| ~~A-7-1~~ | old | withdrawn |
+"""
+
+
+def closed_in_history():
+    print("closed-in-history: the 12-05 migration closed only a cell's first id")
+    with tempfile.TemporaryDirectory() as td:
+        root = build(Path(td))
+        (root / "docs/status/TRACKER-entity-core-go.md").write_text(GO_HISTORY, encoding="utf-8")
+        code, res = docket.scan(root, [])
+        hit = {f["id"] for f in res["findings"]
+               if f["rule"] == "closed-in-history" and f["where"] == "entity-core-go"}
+        for rid, why in (("A-28e-1", "the first id of a list"),
+                         ("A-28e-2", "the second id of a list (A-28e's shape)"),
+                         ("A-01a-2", "inside `A-01a-1..3`"),
+                         ("A-27k-3", "inside `A-27k-1 … A-27k-4`"),
+                         ("G-20b-4", "inside `G-20b-1…6`")):
+            check(rid in hit, "closed by history: %s" % why)
+        for rid, why in (("A-25a-1", "`unanswered` is not `answered`"),
+                         ("GN-3", "answered in part is not closed"),
+                         ("A-9-1", "the last history row wins: re-filed after a withdrawal"),
+                         ("A-7-1", "a struck history row is not read")):
+            check(rid not in hit, "not closed: %s" % why)
+        live = {i["id"] for i in res["seats"] if i["where"] == "entity-core-go"}
+        check(not (live & hit), "a row closed by history is not counted live")
+        check(live == {"A-25a-1", "GN-3", "A-9-1", "A-7-1"}, "go's live asks (%s)" % sorted(live))
+    check(docket.ids_in("A-01a-1..3, A-01d-1..3") ==
+          ["A-01a-1", "A-01a-2", "A-01a-3", "A-01d-1", "A-01d-2", "A-01d-3"], "ids_in expands `..`")
+    check(docket.ids_in("A-29l-1 / A-30b-1") == ["A-29l-1", "A-30b-1"], "ids_in reads a `/` list")
+    check(docket.ids_in("A-5-9…2") == ["A-5-9"], "a backwards range is the first id alone")
+
+
+def bare_open_heading():
+    print("a draft whose question section is titled only \"Open\"")
+    with tempfile.TemporaryDirectory() as td:
+        root = build(Path(td))
+        (root / "docs/proposals/active/extensions/PROPOSAL-BARE.md").write_text(
+            "# PROPOSAL-BARE\n\n## 6. Open\n\n1. Secrets.\n2. Upgrade order.\n\n"
+            "## 7. Opening remarks\n\n1. not a question\n", encoding="utf-8")
+        code, res = docket.scan(root, [])
+        got = sorted(i["id"] for i in res["questions"] if i["where"] == "PROPOSAL-BARE")
+        check(got == ["#1", "#2"], "`## 6. Open` is read; `## 7. Opening remarks` is not (%s)" % got)
+
+
 def main():
     replay()
     scan_fixture()
     real_run_defects()
+    closed_in_history()
+    bare_open_heading()
     if FAILED:
         print("docket selftest: %d FAILED" % len(FAILED))
         return 1

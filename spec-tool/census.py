@@ -419,7 +419,8 @@ def seat_files(root: Path, globs: List[str], skip: List[str]) -> List[Path]:
     for g in globs:
         for p in root.rglob(g):
             rel = str(p.relative_to(root))
-            if any(s in rel for s in skip):
+            # Leading slash, so `/target/` matches a top-level `target/` (B-189).
+            if any(s in "/" + rel.replace("\\", "/") for s in skip):
                 continue
             out.append(p)
     return sorted(out)

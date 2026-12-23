@@ -219,6 +219,23 @@ def test_collapsed_history_detection():
        not census.history_is_collapsed(spread))
 
 
+def test_top_level_skip_dir_is_skipped():
+    """B-189: `/target/` must skip a TOP-LEVEL `target/`. The relative path has
+    no leading slash, and the old substring test counted 493 vendored files."""
+    import tempfile
+    from pathlib import Path as _P
+    with tempfile.TemporaryDirectory() as td:
+        root = _P(td)
+        (root / "target" / "x").mkdir(parents=True)
+        (root / "target" / "x" / "gen.rs").write_text("// generated\n")
+        (root / "src").mkdir()
+        (root / "src" / "lib.rs").write_text("// real\n")
+        (root / "src" / "target_util.rs").write_text("// real, name contains target\n")
+        got = sorted(str(p.relative_to(root)) for p in census.seat_files(root, ["**/*.rs"], ["/target/"]))
+        ok("top-level target/ skipped, target_util.rs kept",
+           got == ["src/lib.rs", "src/target_util.rs"], repr(got))
+
+
 def main():
     print("census_selftest")
     for name, fn in sorted(globals().items()):
