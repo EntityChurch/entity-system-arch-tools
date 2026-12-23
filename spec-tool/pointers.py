@@ -400,8 +400,13 @@ def resolve_doc(name: str, corpus: Path, ns_roots: List[Path]) -> Optional[Path]
         if not root.exists():
             continue
         hits = sorted(root.rglob(name + ".md"))
-        if hits:
-            return hits[0]
+        # A spec's name is found in `specs/` or `guides/` before anywhere else:
+        # `docs/provenance/ENTITY-CORE-PROTOCOL.md` sorted first and §1.4 was
+        # digested from it. Same rule as the nickname pass below.
+        normative = [q for q in hits if {"specs", "guides"}
+                     & set(q.relative_to(root).parts[:-1])]
+        if normative or hits:
+            return (normative or hits)[0]
     # Nicknames. The corpus writes `TREE §3.3a` for `EXTENSION-TREE.md` and it
     # is the house idiom, not sloppiness — `address` carries the same expansion
     # for the same reason. Suffix-matched rather than table-driven so a new

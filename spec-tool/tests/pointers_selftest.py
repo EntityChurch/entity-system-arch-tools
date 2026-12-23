@@ -193,6 +193,18 @@ def main():
         (corpus / "guides" / "GUIDE-TREE.md").unlink()
         (corpus / "specs" / "EXTENSION-SUBTREE.md").unlink()
 
+        # --- an EXACT-name homonym in the workspace does not win either ---
+        # Measured on core 0.8.4: `docs/provenance/ENTITY-CORE-PROTOCOL.md`
+        # sorted before `specs/ENTITY-CORE-PROTOCOL.md`, and a pointer to §1.4
+        # was digested against the provenance file's §1.4.
+        prov = corpus / "docs" / "provenance"
+        prov.mkdir(parents=True)
+        (prov / "EXTENSION-TREE.md").write_text("### 3.3a Not the spec\n")
+        ok("an exact-name homonym under docs/ does not shadow the spec",
+           (pointers.resolve_doc("EXTENSION-TREE", corpus, [sibling]) or Path("x")).parent.name
+           == "specs")
+        (prov / "EXTENSION-TREE.md").unlink()
+
         # --- ambiguity is its own bucket ---------------------------------
         chg = rules_at(rep, "specs/CHANGELOG.md")
         ok("a bare §N with no local heading is AMBIGUOUS, not source-missing",

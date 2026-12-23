@@ -45,6 +45,7 @@ that reads the one shared model (`model.py`) and the one config
     spec pointers [--namespace-root R|--gate|--unpinned]    declared pointers vs the authority they name
     spec pins [--root …|--gate|--json]                     commit citations a public reader cannot resolve
     spec provenance [--since REF|--proposal-root R|--json] L1: normative spec edit needs a proposal
+    spec hygiene SPEC [--base REF|--strip-stamps|--record|--ack N]  a hygiene edit moves no rule: pass or fail
     spec secmodel --proposal-root R [--gate|--json]        a core proposal touching §1.12 says what a model found
     spec frame --core-root R [--json]                      §6.3 handler frame: owning handler, every site
     spec check                                             run all three gates (style + standards + coherence)
@@ -116,6 +117,7 @@ import sdksync
 import pointers
 import pins
 import provenance
+import hygiene
 import secmodel
 import model
 import render
@@ -167,6 +169,7 @@ DELEGATES = {
     "sdksync": sdksync.main,
     "pointers": pointers.main,
     "provenance": provenance.main,
+    "hygiene": hygiene.main,
     "secmodel": secmodel.main,
     "pins": pins.main,
     "frame": frame.main,

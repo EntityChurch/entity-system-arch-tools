@@ -334,9 +334,12 @@ spec-change-trailer-unknown     = "error"
 # requirement contradicts its own trailer: error, because no reading of it is
 # legitimate (SPECIFICATION-FORMAT §9.2; arch AUDIT-11-14-c §2, G-2).
 hygiene-trailer-on-normative-change = "error"
-# A hygiene commit that rewrites a normative line without moving the count: may be
-# wording, may be one rule swapped for another. Reported for a reviewer.
-hygiene-trailer-edits-normative-line = "warn"
+# A hygiene commit whose edit is not equivalent (`spec hygiene`): it removed a rule
+# token, a status code or pseudocode, added wording to a normative line, or removed
+# text that is not in the provenance file. Replaced the line-count report
+# `hygiene-trailer-edits-normative-line` (warn) on 2026-12-06: 1,071 stamp removals
+# in the core would have buried the one report that mattered (arch B-437).
+hygiene-not-equivalent = "error"
 # ANY `**Version**` move in specs/ whose commit names no active or implemented
 # proposal, whatever trailer it carries. Founding case `6cc6a97` (NETWORK 1.19 ->
 # 2.0 under `cohort-finding`, against a banked ruling); widened from major-only
@@ -366,6 +369,11 @@ baseline-grew-undeclared         = "error"
 # because the document that had already done it could not be found. An index
 # without a gate becomes wrong within a cycle, so it gets this rung too.
 # ============================================================================
+[analyzer.hygiene]
+# Where `spec hygiene --record` writes, relative to the spec repo's root: one file
+# per spec, same basename. Declare it internal in that repo's CANONICAL-DOCS.toml.
+provenance_dir = "docs/provenance"
+
 [analyzer.charter]
 # The discipline set is written in two homes and neither says it is a copy of
 # the other, so a divergence is invisible from both. Paths are resolved against

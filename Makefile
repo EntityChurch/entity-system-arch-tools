@@ -170,7 +170,7 @@ compile:
 	@$(PYTHON) -m py_compile \
 		spec-tool/cli.py spec-tool/model.py spec-tool/render.py spec-tool/topology.py \
 		spec-tool/standards.py spec-tool/style.py spec-tool/corpus.py \
-		spec-tool/coherence.py spec-tool/ledger.py spec-tool/provenance.py \
+		spec-tool/coherence.py spec-tool/ledger.py spec-tool/provenance.py spec-tool/hygiene.py \
 		spec-tool/pins.py spec-tool/inbound.py spec-tool/frame.py \
 		spec-tool/convergence.py spec-tool/config.py spec-tool/carried.py spec-tool/scenarios.py spec-tool/docket.py && echo "✓ spec-tool package compiles"
 
@@ -201,6 +201,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/vocab_selftest.py
 	@$(PYTHON) spec-tool/tests/ledger_selftest.py
 	@$(PYTHON) spec-tool/tests/provenance_selftest.py
+	@$(PYTHON) spec-tool/tests/hygiene_selftest.py
 	@$(PYTHON) spec-tool/tests/secmodel_selftest.py
 	@$(PYTHON) spec-tool/tests/scenarios_selftest.py
 	@$(PYTHON) spec-tool/tests/sdksync_selftest.py

@@ -9,11 +9,36 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 Development lands on `dev`; `master` carries the last release.
 
+### Changed in ways that can break an existing caller
+
+- **`spec provenance` decides a `Spec-Change: hygiene` commit instead of reporting it.** The rule
+  `hygiene-trailer-edits-normative-line` (warn) is retired and replaced by `hygiene-not-equivalent`
+  (error), computed by `spec hygiene` below. A hygiene commit that removes version stamps or history now
+  passes only if what it removed is recorded in the spec's provenance file at the same commit; one that
+  removes or adds a rule token, a status code or pseudocode fails unless a `Hygiene-Ack: L<n>` trailer
+  acknowledges the base line. A caller filtering on the old rule identifier filters on nothing.
+
 ### Added
+
+- `spec hygiene SPEC`: is an edit wording only? The spec is diffed word by word against a base revision;
+  every removed run must be a version stamp, a section reference, or text recorded verbatim in
+  `docs/provenance/<SPEC>.provenance.md` (never the spec's own file name, which every by-name resolver would
+  find), and nothing may add wording to a normative line. Pass or fail, exit 0/1/2.
+  `--strip-stamps` removes version stamps that stand alone in a parenthetical or bracket and nothing else;
+  `--record` writes the provenance file from the diff, so nothing leaves the spec without landing there.
+  **A literal is never a stamp:** anything in a `code span` (`0.0.0.0` is version-shaped) is neither stripped
+  nor passed as a stamp, and removing or adding one fails like a rule token; a version on a pseudocode line is
+  a stamp only in a `;` comment or a parenthetical. **A label in use is not history:** removing a finding-id-shaped
+  token (`PD-2`, `CAP-7`, `F8`) that the new text still cites fails, unless every citation leaves in the same edit.
 
 - `spec deps --layers`: layer-direction findings (`SYSTEM-ARCHITECTURE` §2) for landed specs and for active
   proposals by their target. Only an edge to a higher layer is a finding; an edge between two L5 documents (an
   application convention and a bridge, either way) is not. Reader only, never gated.
+
+### Fixed
+
+- `spec pointers`: a document named exactly is found in `specs/` or `guides/` before anywhere else in the
+  root. A same-named file under `docs/` sorted first and a pointer's section was digested from it.
 
 ## [0.10.0] — 2026-12-03
 

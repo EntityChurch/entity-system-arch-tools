@@ -145,6 +145,19 @@ def normative_lines_touched(root: Path, sha: str, path: str) -> int:
                and BROAD_NORMATIVE_RE.search(ln))
 
 
+def hygiene_problems(root: Path, sha: str, path: str, msg: str) -> List[str]:
+    """`spec hygiene`'s findings for `path` in commit `sha`, against its parent."""
+    import hygiene
+    old = git(root, "show", "%s^:%s" % (sha, path))
+    new = git(root, "show", "%s:%s" % (sha, path))
+    if old is None or new is None:
+        return []          # an added or removed spec is triggers()' business
+    prov_rel = hygiene.provenance_rel(path)
+    prov = git(root, "show", "%s:%s" % (sha, prov_rel)) or ""
+    rep = hygiene.compare(old, new, prov, hygiene.acks_from_message(msg, Path(path).stem))
+    return ["L%d %s" % (n + 1, w) for n, w in rep.errors]
+
+
 class Finding:
     __slots__ = ("rule", "commit", "text")
 
@@ -314,7 +327,21 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
     out: List[Finding] = []
     for path in files:
         why = triggers(root, sha, path)
-        if not why or authorizing:
+        if not why:
+            continue
+        # A `hygiene` trailer is a claim about the edit, and it is checked even
+        # when a proposal is named: a cleanup commit citing the proposal that
+        # schedules it is the natural way to write one, and skipping the check
+        # there would exempt exactly the commits it exists for (arch B-437).
+        if authorizing and "hygiene" in carved and "release-cut" not in carved:
+            problems = hygiene_problems(root, sha, path, msg)
+            if problems:
+                out.append(Finding(
+                    "hygiene-not-equivalent", sha,
+                    "%s: `Spec-Change: hygiene` claims wording only, and `spec hygiene` finds "
+                    "%d place(s) it is not — %s" % (path, len(problems), "; ".join(problems[:3]))))
+            continue
+        if authorizing:
             continue
         bump = next((VERSION_TRIGGER_RE.match(w) for w in why
                      if VERSION_TRIGGER_RE.match(w)), None)
@@ -331,13 +358,16 @@ def analyze_commit(root: Path, sha: str, stems: set) -> List[Finding]:
             continue
 
         if "hygiene" in carved and not bump and not token_moved:
-            touched = normative_lines_touched(root, sha, path)
-            if touched:
+            # The claim is checked word by word (`spec hygiene`, arch B-437): every
+            # removed run is a stamp, a reference, or text that landed in the
+            # provenance file at this commit, and no rule token, status code or
+            # pseudocode moved without a `Hygiene-Ack:`.
+            problems = hygiene_problems(root, sha, path, msg)
+            if problems:
                 out.append(Finding(
-                    "hygiene-trailer-edits-normative-line", sha,
-                    "%s: a `hygiene` commit rewrites %d line(s) carrying MUST/SHOULD/MAY. "
-                    "No count or version moved, so this may be wording, or a rule swapped "
-                    "for another. A reviewer confirms which" % (path, touched)))
+                    "hygiene-not-equivalent", sha,
+                    "%s: `Spec-Change: hygiene` claims wording only, and `spec hygiene` finds "
+                    "%d place(s) it is not — %s" % (path, len(problems), "; ".join(problems[:3]))))
             continue
 
         # Why the commit does not authorize this edit, in the order a reader

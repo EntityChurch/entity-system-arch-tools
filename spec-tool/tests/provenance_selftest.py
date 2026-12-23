@@ -173,13 +173,31 @@ with tempfile.TemporaryDirectory() as tmp:
          "spec: tidy\n\nSpec-Change: hygiene", H, 1)
     case("hygiene that only rewords prose is clean", "1.1",
          musts(3) + " Plainer words.", "spec: tidy\n\nSpec-Change: hygiene", H, 0)
-    case("hygiene rewriting a MUST line, count unmoved, is reported for review",
+    # B-437 (arch PLAN-2026-12-06-b): the reworded-MUST case is no longer a
+    # report a reviewer may skip. `spec hygiene` decides it, word by word.
+    HN = "hygiene-not-equivalent"
+    case("hygiene rewriting a MUST line, count unmoved, is not equivalent",
          "1.1", musts(3).replace("thing 0", "the first thing"),
-         "spec: tidy\n\nSpec-Change: hygiene",
-         "hygiene-trailer-edits-normative-line", 1)
+         "spec: tidy\n\nSpec-Change: hygiene", HN, 1)
     case("...and is not the contradiction finding", "1.1",
          musts(3).replace("the first thing", "thing 0"),
          "spec: tidy\n\nSpec-Change: hygiene", H, 0)
+    stamped = musts(3).replace("the first thing", "thing 0")
+    commit(root, "1.1", stamped + " (0.8.3.27)", "spec: stamp\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("hygiene removing a stamp nobody recorded is not equivalent", "1.1", stamped,
+         "spec: tidy\n\nSpec-Change: hygiene", HN, 1)
+    commit(root, "1.1", stamped + " (0.8.3.27)", "spec: stamp\n\nPer PROPOSAL-FIXTURE-THING.")
+    prov = root / "docs" / "provenance"
+    prov.mkdir(parents=True, exist_ok=True)
+    (prov / "EXTENSION-FIXTURE.provenance.md").write_text("- L7 `0.8.3.27`\n", encoding="utf-8")
+    case("...and is equivalent once the provenance file records it", "1.1", stamped,
+         "spec: tidy\n\nSpec-Change: hygiene", HN, 0)
+    commit(root, "1.1", stamped + " A peer MAY also wave.", "spec: add\n\nPer PROPOSAL-FIXTURE-THING.")
+    case("hygiene removing a MAY sentence, count of MUST unmoved, is not equivalent", "1.1",
+         stamped, "spec: tidy\n\nSpec-Change: hygiene", HN, 1)
+    case("hygiene naming a proposal is still checked as hygiene", "1.1",
+         stamped + " A peer MAY also wave.",
+         "spec: tidy per PROPOSAL-FIXTURE-THING\n\nSpec-Change: hygiene", HN, 1)
     case("hygiene that names a proposal is judged as a proposal fold", "1.1",
          musts(5), "spec: land\n\nPer PROPOSAL-FIXTURE-THING.\n\nSpec-Change: hygiene",
          H, 0)
