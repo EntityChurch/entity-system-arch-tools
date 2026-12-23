@@ -89,6 +89,22 @@ with tempfile.TemporaryDirectory() as d:
     check(preflight.added_line_numbers(diff).get("new.md") == {1, 2, 3},
           "an untracked file's lines are all added (a new proposal's MUST reaches the rule list)")
 
+print("guide version")
+G1 = "# GUIDE-X\n\n**Version**: 1.0\n**Status**: Active\n\n---\n\n## 1. Body\n\nText.\n"
+G2 = G1.replace("Text.", "Text, changed.")
+G3 = G2.replace("1.0", "1.1")
+check(preflight.header_version(G1) == "1.0", "the header's version is read")
+check(preflight.header_version("# G\n\n## 1.\n\n**Version**: 9\n") is None,
+      "a version below the first section is history, not the header")
+check(preflight.guide_version_finding(None, G1) is None, "a new guide with a version passes")
+check(preflight.guide_version_finding(None, "# G\n\nText.\n") == "no **Version** header",
+      "a new guide with no version fails")
+check(preflight.guide_version_finding(G1, G2) == "text changed, version still 1.0",
+      "a changed guide whose version did not move fails")
+check(preflight.guide_version_finding(G1, G3) is None, "a changed guide that moved its version passes")
+check(preflight.guide_version_finding(G1, G1) is None, "an unchanged guide passes")
+check(preflight.guide_version_finding(G1, None) is None, "a removed guide is not this rule's")
+
 if FAILED:
     print("\n%d FAILED" % len(FAILED))
     sys.exit(1)

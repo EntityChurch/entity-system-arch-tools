@@ -22,6 +22,9 @@ WHAT IT DOES
    moved on either device incident, while the rule that carried the error was one added MUST line.
 4. Lists the terms `coined` finds new in each changed proposal, for review. Not gated: the replay
    measured one relevant term among six to ten harmless ones.
+5. Gates every changed guide on its own version: a guide carries a `**Version**` header, and a guide
+   whose text changed moved it. The public surface promises guides are versioned by their header, and
+   on 2026-12-08 35 of 36 carried none (arch B-478); a header nothing moves is a version nobody can pin.
 
 EXIT
 
@@ -76,6 +79,28 @@ CLASSES: List[Tuple[str, str]] = [
 
 NORMATIVE = re.compile(r"\bMUST\b|\bSHOULD\b|\bSHALL\b|\bREQUIRED\b")
 HEADERS = ("**To:**", "**From:**", "**Tip:**")
+
+# A document's own version, in its header region (before the first `## `): `**Version**: 1.2`.
+GUIDE_VERSION_RE = re.compile(r"^\*\*Version\*\*:?\s*`?([0-9][0-9.]*)", re.M)
+
+
+def header_version(text: str) -> Optional[str]:
+    head = re.split(r"^## ", text, maxsplit=1, flags=re.M)[0]
+    m = GUIDE_VERSION_RE.search(head)
+    return m.group(1) if m else None
+
+
+def guide_version_finding(old: Optional[str], new: Optional[str]) -> Optional[str]:
+    """Why a changed guide fails its version rule, or None. `old` is the text at the base (None: the
+    guide is new); `new` is the text now (None: the guide was removed, which this rule does not judge)."""
+    if new is None:
+        return None
+    v = header_version(new)
+    if v is None:
+        return "no **Version** header"
+    if old is not None and old != new and header_version(old) == v:
+        return "text changed, version still %s" % v
+    return None
 
 
 def classify(path: str, declared: Optional[Set[str]] = None) -> str:
@@ -322,6 +347,21 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
         print("  %-11s packet header: %s%s" % ("RED " if missing else "ok  ", Path(p).name[:70],
                                                (" — missing " + ", ".join(missing)) if missing else ""))
         if missing:
+            worst = max(worst, 1)
+    since_ref = (a.commit + "^") if a.commit else (a.base or "HEAD")
+    for p in by.get("guide", []):
+        if not p.endswith(".md"):
+            continue
+        f = root / p
+        new = f.read_text(encoding="utf-8", errors="replace") if f.exists() else None
+        try:
+            old = git(top, "show", "%s:%s" % (since_ref, p))
+        except subprocess.CalledProcessError:
+            old = None
+        why = guide_version_finding(old, new)
+        print("  %-11s guide version: %s%s" % ("RED " if why else "ok  ", Path(p).name[:70],
+                                               (" — " + why) if why else ""))
+        if why:
             worst = max(worst, 1)
     for p in by.get("unclassified", []):
         print("  FLAG        unclassified path: %s — say which class it belongs to" % p)
