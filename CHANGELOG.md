@@ -11,6 +11,9 @@ Development lands on `dev`; `master` carries the last release.
 
 ### Changed in ways that can break an existing caller
 
+- **`spec preflight` gates a changed application-tier draft with `spec admit --gate`.** A draft that passed
+  preflight before can now fail it, when a sentence fetches, skips or obtains a hash on the condition that it
+  is held and names no admission road. Only the drafts a change touches are gated.
 - **`spec provenance` decides a `Spec-Change: hygiene` commit instead of reporting it.** The rule
   `hygiene-trailer-edits-normative-line` (warn) is retired and replaced by `hygiene-not-equivalent`
   (error), computed by `spec hygiene` below. A hygiene commit that removes version stamps or history now
@@ -20,6 +23,13 @@ Development lands on `dev`; `master` carries the last release.
 
 ### Added
 
+- `spec admit [FILES] [--gate|--owed|--json]`: does an application-tier draft let possession of a hash stand
+  in for the right to it? Holding a hash is not an admission: a fetch, skip or bind conditioned on what is held
+  either lets a caller read what the host holds for someone else, or tells the hash's author what the reader
+  holds. `held-admits` (gated) finds that condition; it clears when the sentence names an admission road, when
+  the hazard is described rather than committed, or when the block carries a correction pointer or an
+  `*Admission:*` disposition. `no-road` is an advisory worklist of fetches by hash in blocks that name no road;
+  most of them are fine, so it is never gated. Scope is derived from each draft's `**Tier:**` header.
 - `spec hygiene SPEC`: is an edit wording only? The spec is diffed word by word against a base revision;
   every removed run must be a version stamp, a section reference, or text recorded verbatim in
   `docs/provenance/<SPEC>.provenance.md` (never the spec's own file name, which every by-name resolver would

@@ -80,6 +80,19 @@ CLASSES: List[Tuple[str, str]] = [
 NORMATIVE = re.compile(r"\bMUST\b|\bSHOULD\b|\bSHALL\b|\bREQUIRED\b")
 HEADERS = ("**To:**", "**From:**", "**Tip:**")
 
+
+def packet_header_missing(text: str) -> list[str]:
+    """The required header fields a packet lacks. The header is everything above the first
+    `## ` section, not a fixed count of lines: one `**cc:**` line per recipient (the shape the
+    fleet's inbox can read) and a wrapped `**Re:**` pushed `**Tip:**` past a 12-line window,
+    and a complete header read as missing a field (arch, 2026-12-12)."""
+    head = []
+    for line in text.splitlines()[:80]:
+        if line.startswith("## "):
+            break
+        head.append(line)
+    return [h for h in HEADERS if not any(l.startswith(h) for l in head)]
+
 # A document's own version, in its header region (before the first `## `): `**Version**: 1.2`.
 GUIDE_VERSION_RE = re.compile(r"^\*\*Version\*\*:?\s*`?([0-9][0-9.]*)", re.M)
 
@@ -328,6 +341,15 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
             worst = max(worst, run_gate("standards --scope published-narrative (%d changed)" % len(published),
                                         ["standards", "--scope", "published-narrative"]
                                         + [x for p in published for x in ("--root", p)], root))
+    # B-545: three app-tier roads in two days let a HELD hash stand in for the right to it (core §6.8). Gated on the
+    # changed drafts in admit's scope, so a draft answers the question when it is next written to.
+    if props_all and here == "entity-system-architecture":
+        import admit
+        scope = {q.resolve() for q in admit.in_scope(root)}
+        touched = [str(root / p) for p in props_all if (root / p).exists() and (root / p).resolve() in scope]
+        if touched:
+            worst = max(worst, run_gate("admit --gate (%d app-tier draft(s): possession is never the admission)"
+                                        % len(touched), ["admit", "--root", str(root), "--gate"] + touched, root))
     # The design contract (DC-1…DC-20) has bound every core proposal since 2026-11-12 and nothing checked it: `-I`
     # folded a rule no counterparty observes (DC-10) with no grading at all. Gated, on the core proposals this change
     # touches, so a proposal is graded when it is next written to and the untouched ones are not held hostage.
@@ -351,8 +373,7 @@ def _run(a, top: Path, root: Path, here: str, names: List[str], diff: str) -> in
         f = root / p
         if not f.exists():
             continue
-        head = f.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
-        missing = [h for h in HEADERS if not any(l.startswith(h) for l in head)]
+        missing = packet_header_missing(f.read_text(encoding="utf-8", errors="replace"))
         print("  %-11s packet header: %s%s" % ("RED " if missing else "ok  ", Path(p).name[:70],
                                                (" — missing " + ", ".join(missing)) if missing else ""))
         if missing:

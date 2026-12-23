@@ -192,6 +192,7 @@ test: compile parity
 	@$(PYTHON) spec-tool/tests/guidance_selftest.py
 	@$(PYTHON) spec-tool/tests/roster_selftest.py
 	@$(PYTHON) spec-tool/tests/arms_selftest.py
+	@$(PYTHON) spec-tool/tests/admit_selftest.py
 	@$(PYTHON) spec-tool/tests/sections_selftest.py
 	@$(PYTHON) spec-tool/tests/shape_selftest.py
 	@$(PYTHON) spec-tool/tests/glossary_selftest.py

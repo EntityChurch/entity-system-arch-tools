@@ -232,6 +232,36 @@ LISTED = """# PROPOSAL-LISTED
 - a question with no id
 """
 
+# 2026-12-10: five active drafts head their open table "Open, <qualifier>"
+# ("## §9 Open, for the implementers' review", "## §6 Open — and the first two
+# …", "### 6.4 Open, added"). Neither heading form matched, so each draft's
+# open questions read as none, and REVISION's Q4–Q8 never reached a docket.
+QUALIFIED = """# PROPOSAL-QUALIFIED
+
+## §9 Open, for the implementers' review
+
+- **Q1** *Answered in DRAFT 2.* settled.
+- **Q4** *Open.* is the smallest hash good enough?
+
+## §10 What changed
+
+- **Q9** not under an open heading.
+
+### 6.4 Open, added
+
+| id | question |
+|---|---|
+| Q6 | one more |
+
+## §11 Open — and the first is the one to attack
+
+1. **Q7** the sharpest
+
+## §12 Opening moves
+
+- **Q8** a heading that only begins with "open" is not one
+"""
+
 
 def real_run_defects():
     print("real run, 2026-12-05: the three defects the first run on the arch tree showed")
@@ -249,6 +279,11 @@ def real_run_defects():
               "a struck list item under an open heading is closed-in-open")
         q = {i["id"] for i in res["questions"] if i["where"] == "PROPOSAL-LISTED"}
         check(q == {"O3", "#3"}, "a draft's listed questions are read, struck ones skipped (%s)" % sorted(q))
+        (root / "docs/proposals/active/extensions/PROPOSAL-QUALIFIED.md").write_text(QUALIFIED, encoding="utf-8")
+        code, res = docket.scan(root, [])
+        q = {i["id"] for i in res["questions"] if i["where"] == "PROPOSAL-QUALIFIED"}
+        check(q == {"Q4", "Q6", "Q7"},
+              "an 'Open, <qualifier>' heading is an open heading; 'Answered' closes (%s)" % sorted(q))
     a = docket.Item("seat", "x", "BRO-5", "see §4 and §6 of one guide", 1)
     b = docket.Item("seat", "y", "BRO-6", "see §4 and §6 of another", 2)
     check(docket.duplicates([a, b]) == [], "bare top-level sections are not a key (§4, §6)")

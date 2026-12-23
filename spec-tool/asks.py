@@ -36,6 +36,14 @@ Blockquotes and struck-through text are history and are not read.
 **An untagged item is a finding.** Tagging it is not the remedy unless the tag is
 true: a design question has no tag, and the remedy is to rule it.
 
+**A tag in the item's home counts.** A status document cites items by id; the
+item itself lives in one home, `docs/status/BACKLOG.md`. An item that cites a
+backlog id (`B-522`) is covered when that id's backlog row carries a tag. Before
+this, a dated handoff that is immutable once written (HANDOFF-2026-12-10-f, on
+B-522) stayed a finding forever: the only remedy the gate named was to edit a
+document nobody may edit, while the row it cited sat in the one place the tag
+belongs.
+
 EXIT CODES
 
 0 — looked, every item tagged. 1 — an untagged item (with --gate).
@@ -91,8 +99,27 @@ def _item_span(lines: List[str], i: int) -> Tuple[int, int]:
     return (j, k - 1)
 
 
-def scan_text(text: str) -> List[Dict]:
-    """Untagged operator-addressed items in one document: [{line, text}]."""
+_BACKLOG_ROW = re.compile(r"^\|\s*\*\*(B-\d+)\*\*")
+_CITED = re.compile(r"\bB-(\d+)\b")
+
+
+def backlog_tags(root: Path) -> set:
+    """Backlog ids whose row in `docs/status/BACKLOG.md` carries a tag."""
+    p = root / "docs" / "status" / "BACKLOG.md"
+    out = set()
+    if not p.is_file():
+        return out
+    for line in p.read_text(encoding="utf-8").splitlines():
+        m = _BACKLOG_ROW.match(line)
+        if m and _TAG.search(_STRUCK.sub("", line)):
+            out.add(m.group(1))
+    return out
+
+
+def scan_text(text: str, tagged_ids: Optional[set] = None) -> List[Dict]:
+    """Untagged operator-addressed items in one document: [{line, text}].
+    An item citing a backlog id in `tagged_ids` is covered by that row's tag."""
+    tagged_ids = tagged_ids or set()
     lines = text.splitlines()
     out: List[Dict] = []
     section_level: Optional[int] = None   # heading depth of an open for-the-operator section
@@ -136,6 +163,9 @@ def scan_text(text: str) -> List[Dict]:
             continue
         if any(_TAG.search(_STRUCK.sub("", lines[x])) for x in range(lead, last + 1)):
             continue
+        if any("B-" + n in tagged_ids
+               for x in range(lead, last + 1) for n in _CITED.findall(lines[x])):
+            continue
         reported.add(lead)
         out.append({"line": lead + 1, "text": lines[lead].strip()[:160]})
     return out
@@ -176,7 +206,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return CANNOT_LOOK
         files = dated_files(status, a.since)
 
-    results = [{"path": str(f), "untagged": scan_text(f.read_text(encoding="utf-8"))}
+    tagged_ids = backlog_tags(a.root)
+    results = [{"path": str(f),
+                "untagged": scan_text(f.read_text(encoding="utf-8"), tagged_ids)}
                for f in files]
     n = sum(len(r["untagged"]) for r in results)
     if a.json:

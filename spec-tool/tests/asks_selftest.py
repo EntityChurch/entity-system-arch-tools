@@ -109,6 +109,27 @@ def run():
     got = [g["line"] for g in asks.scan_text(wrapped)]
     check(got == [5], "a tag on the lead line covers its continuation; an untagged wrapped item is reported once")
 
+    print("a tag in the cited item's one home counts")
+    # HANDOFF-2026-12-10-f (immutable) said B-522 was "the operator's call" with
+    # no tag; the remedy is the tag on B-522's backlog row, never an edit there.
+    cites = ("## §2 Open\n\n"
+             "- **B-522**: working it opens a track, which is the operator's call.\n"
+             "- **B-900**: the operator's call, and nothing tags it anywhere.\n")
+    got = [g["line"] for g in asks.scan_text(cites, {"B-522"})]
+    check(got == [4], "an item citing a tagged backlog row is covered; one citing an untagged row is not")
+    check([g["line"] for g in asks.scan_text(cites)] == [3, 4],
+          "with no backlog read, both are findings")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        st = root / "docs" / "status"
+        st.mkdir(parents=True)
+        (st / "BACKLOG.md").write_text(
+            "| **B-522** | defect | `[track]` x | open | arch | - | - |\n"
+            "| **B-900** | defect | ~~`[track]`~~ y | open | arch | - | - |\n", encoding="utf-8")
+        check(asks.backlog_tags(root) == {"B-522"}, "a struck-through tag is not a tag")
+        (st / "HANDOFF-2026-12-10-f-x.md").write_text(cites, encoding="utf-8")
+        check(asks.main(["--root", str(root), "--gate"]) == 1, "the untagged one still gates")
+
     print("files and could-not-look")
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

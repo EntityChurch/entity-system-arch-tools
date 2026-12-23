@@ -37,6 +37,14 @@ check(preflight.classify("docs/proposals/active/x/P.md") == "proposal", "docs/pr
 check(preflight.classify("docs/research/explorations/E.md") == "exploration", "explorations publish")
 check(preflight.classify("docs/research/reviews/R.md") == "internal", "other research is internal")
 check(preflight.classify("docs/outbox/ROUTING-x.md") == "packet", "outbox is packet")
+
+# packet header: the header is everything above the first `## `, not 12 lines
+_long = "# t\n\n**To:** `a`\n**From:** `b`\n" + "".join("**cc:** `c%d`\n" % i for i in range(6)) + \
+        "**Re:** x\n(y)\n(z)\n(w)\n**Tip:** here\n\n## The ask\n**Tip:** not this one\n"
+check(preflight.packet_header_missing(_long) == [], "a Tip on line 15 of a long header is read")
+_noTip = "# t\n\n**To:** `a`\n**From:** `b`\n\n## The ask\n**Tip:** quoted in the body\n"
+check(preflight.packet_header_missing(_noTip) == ["**Tip:**"], "a Tip inside a section is not the header's")
+
 check(preflight.classify(".release-removals") == "published", "the release-removals list is held to the published bar")
 check(preflight.classify(".spec-pointer-map.json") == "internal", "the pointer map is internal")
 check(preflight.classify("weird/place.md") == "unclassified", "an unknown path is unclassified, not skipped")

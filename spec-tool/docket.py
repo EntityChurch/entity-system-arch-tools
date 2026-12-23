@@ -123,8 +123,12 @@ Q_HEADING = re.compile(
     r"the holes|unresolved)\b"
     # A heading that is only "Open" (`## 6. Open`): the workload draft's, and
     # read as empty, two backlog rows closed into it vanished (12-06).
-    r"|^#{1,4}\s+(?:§\s*)?(?:[\d.]+\.?\s+)?open\s*$", re.I)
-Q_ANSWERED = re.compile(r"✅|\b(answered|ANSWERED|RULED|moved|Moved|MOVED)\b")
+    r"|^#{1,4}\s+(?:§\s*)?(?:[\d.]+[a-z]?\.?\s+)?open\s*$"
+    # "Open, <qualifier>" (`## §9 Open, for the implementers' review`,
+    # `### 6.4 Open, added`, `## §6 Open — and the first two …`): five active
+    # drafts, REVISION's among them, read as having no open questions (12-10).
+    r"|^#{1,4}\s+(?:§\s*)?(?:[\d.]+[a-z]?\.?\s+)?open\s*(?:[,:;(—–]|-\s)", re.I)
+Q_ANSWERED = re.compile(r"✅|\b(answered|Answered|ANSWERED|RULED|moved|Moved|MOVED)\b")
 
 STRONG = (re.compile(r"\b[A-Z]{2,}(?:-[A-Z]{2,})+-\d+\b"),
           re.compile(r"\b[a-z]+(?:_[a-z0-9]+){2,}\b"))

@@ -47,6 +47,7 @@ that reads the one shared model (`model.py`) and the one config
     spec provenance [--since REF|--proposal-root R|--json] L1: normative spec edit needs a proposal
     spec hygiene SPEC [--base REF|--strip-stamps|--record|--ack N]  a hygiene edit moves no rule: pass or fail
     spec secmodel --proposal-root R [--gate|--json]        a core proposal touching §1.12 says what a model found
+    spec admit [FILES] [--gate|--owed|--json]               app-tier drafts: possession of a hash is never the admission
     spec contract --proposal-root R [--gate|--json]        a core proposal says what a counterparty observes, and grades itself
     spec frame --core-root R [--json]                      §6.3 handler frame: owning handler, every site
     spec check                                             run all three gates (style + standards + coherence)
@@ -121,6 +122,7 @@ import provenance
 import hygiene
 import homed
 import secmodel
+import admit
 import contract
 import model
 import render
@@ -175,6 +177,7 @@ DELEGATES = {
     "hygiene": hygiene.main,
     "homed": homed.main,
     "secmodel": secmodel.main,
+    "admit": admit.main,
     "contract": contract.main,
     "pins": pins.main,
     "frame": frame.main,
