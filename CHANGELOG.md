@@ -66,6 +66,12 @@ Development lands on `dev`; `master` carries the last release.
 
 ### Fixed
 
+- **`spec contract` no longer judges a proposal folded before the design contract was adopted.** A proposal in
+  `implemented/` whose Status line is dated before 2026-11-12, and that carries no amendment dated after it, is
+  history and is reported as retired. `spec preflight` gated every proposal a change touched, so a status or citation
+  correction to a long-folded proposal failed on a grading it was never asked for. A proposal folded after adoption,
+  an amendment written after it, and every proposal in `active/` are judged as before.
+
 - **`spec carried` reads a backlog's `state` column, and an escaped `\|` inside a cell is not a column.** A row
   whose state was `closed` or `withdrawn` was judged as owed to the fold whenever its home's prose named it, and a cell
   holding `\|` shifted every column after it.

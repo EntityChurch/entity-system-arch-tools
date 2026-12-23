@@ -47,7 +47,9 @@ heading.
 WHAT IT DOES NOT DECIDE
 
 Whether the grading is TRUE. This checks that the question was asked in writing, where a reviewer reads it first. A
-proposal whose status is REMOVED, WITHDRAWN, DECLINED or SUPERSEDED is history, and is not judged.
+proposal whose status is REMOVED, WITHDRAWN, DECLINED or SUPERSEDED is history, and is not judged; so is one in
+`implemented/` whose Status line is dated before the contract's adoption (`CONTRACT_FROM`) and that carries no amendment
+dated after it.
 """
 
 import argparse
@@ -63,6 +65,10 @@ RETIRED_RE = re.compile(r"\b(REMOVED|WITHDRAWN|DECLINED|SUPERSEDED)\b")
 BREAKS_RE = re.compile(r"\bbreaks?\b", re.I)
 REQUIRED_DC = ("DC-10", "DC-13")
 LANDED_FROM = "2026-12-11"
+# The contract was adopted on this date (its own Status line). A proposal FOLDED before it is history: it was never
+# asked the questions, and asking them now changes nothing, because nothing is left to fold. Judging it whenever its
+# record is edited (a status correction, a citation fix) made every such edit red on a grading nobody owed.
+CONTRACT_FROM = "2026-11-12"
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 AMEND_RE = re.compile(r"^## §\d+ Amendment \d+ — (\d{4}-\d{2}-\d{2})", re.M)
 LANDED_LINE_RE = re.compile(r"^\*\*Landed:\*\*\s*(.*)$", re.M)
@@ -118,6 +124,12 @@ def judge(path: Path) -> Dict:
     status = fields.get("Status", "")
     findings: List[str] = []
     if RETIRED_RE.search(status[:200]):
+        return {"proposal": path.name, "state": "retired", "findings": []}
+    # Folded before the contract existed, and no amendment since: history, by the same dating as the Landed line. An
+    # amendment written after adoption is still owed its grading, so it keeps the proposal judged.
+    first = DATE_RE.search(status)
+    if (path.parent.name == "implemented" and first and first.group(1) < CONTRACT_FROM
+            and not any(date >= CONTRACT_FROM for _, date, _ in amendments(text))):
         return {"proposal": path.name, "state": "retired", "findings": []}
     cp = fields.get("Counterparty", "").strip()
     no_rule = cp.lower().startswith("n/a")

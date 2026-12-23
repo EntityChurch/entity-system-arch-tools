@@ -95,6 +95,22 @@ with tempfile.TemporaryDirectory() as t:
     rt = proposal(d, "RT", "**Requirement:** x", status="⛔ **REMOVED at 0.8.4.15 by -O.** Was: IMPLEMENTED.")
     check(contract.judge(rt)["state"] == "retired" and findings(rt) == [], "a REMOVED proposal is not judged")
 
+    print("folded before the contract was adopted")
+    imp = d / "docs" / "proposals" / "implemented"
+    imp.mkdir(parents=True, exist_ok=True)
+    old = imp / "PROPOSAL-OLD.md"
+    old.write_text("# PROPOSAL — OLD\n\n**Status:** **FOLDED 2026-10-16 as 0.8.3.27.**\n\n---\n", encoding="utf-8")
+    check(contract.judge(old)["state"] == "retired", "a proposal folded before 2026-11-12 is history, not judged")
+    amended = imp / "PROPOSAL-OLD-AMENDED.md"
+    amended.write_text("# PROPOSAL — OLD\n\n**Status:** **FOLDED 2026-10-16 as 0.8.3.27.**\n\n---\n\n"
+                       "## §9 Amendment 1 — 2026-12-12\n\nA new rule.\n", encoding="utf-8")
+    check(contract.judge(amended)["state"] == "FINDINGS", "an amendment written after adoption is still judged")
+    late = imp / "PROPOSAL-LATE.md"
+    late.write_text("# PROPOSAL — LATE\n\n**Status:** **FOLDED 2026-11-20 as 0.8.3.40.**\n\n---\n", encoding="utf-8")
+    check(contract.judge(late)["state"] == "FINDINGS", "a proposal folded after adoption is still judged")
+    early_active = proposal(d, "EARLY", "", status="DRAFT 2 — 2026-10-22, banked and returned.")
+    check(contract.judge(early_active)["state"] == "FINDINGS", "an early date in active/ is still judged")
+
     print("is this core at all? (AP-25 q1, from LANDED_FROM)")
     new_status = "DRAFT 1 — 2026-12-11."
     nl = proposal(d, "NL", "**Counterparty:** a code\n" + GOOD_CT, status=new_status)

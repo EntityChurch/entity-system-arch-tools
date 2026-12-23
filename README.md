@@ -6,6 +6,9 @@ addressing validator, and the corpus gates (naming + standards + internal cohere
 repo, decoupled from any spec version, so the spec repos and the tool that lints them evolve
 independently.
 
+**Release:** 0.11.0. `CHANGELOG.md` says what changed in each release and whether it can break
+an existing caller.
+
 > **No system usage.** Like every repo in the project, the toolkit runs **hermetically via
 > `make` + `podman`** — there is no `pip install`, no system-Python dependency. One container
 > image; the gates run inside it.
